@@ -3,7 +3,33 @@ package ui
 import (
 	"context"
 	"testing"
+
+	"github.com/progrium/darwinkit/macos/appkit"
+	"github.com/progrium/darwinkit/macos/foundation"
+	"github.com/progrium/darwinkit/objc"
 )
+
+func TestReturnCannotActivateAllow(t *testing.T) {
+	objc.WithAutoreleasePool(func() {
+		for _, tc := range []struct {
+			key  string
+			code int
+			want bool
+		}{{"\r", 36, false}, {"\x03", 76, false}, {"\x1b", 53, false}, {" ", 49, true}} {
+			for _, kind := range []appkit.EventType{appkit.EventTypeKeyDown, appkit.EventTypeKeyUp} {
+				event := appkit.Event_KeyEventWithTypeLocationModifierFlagsTimestampWindowNumberContextCharactersCharactersIgnoringModifiersIsARepeatKeyCode(
+					kind, foundation.Point{}, 0, 0, 0, nil, tc.key, tc.key, false, tc.code)
+				if event.IsNil() {
+					t.Errorf("no native event for key %d", tc.code)
+					continue
+				}
+				if got := permitsButtonActivation(event); got != tc.want {
+					t.Errorf("key %q, event %d: activation = %t, want %t", tc.key, kind, got, tc.want)
+				}
+			}
+		}
+	})
+}
 
 func TestStaleCallbackCannotResolveCurrentReview(t *testing.T) {
 	current := &review{ctx: context.Background(), result: make(chan bool, 1)}

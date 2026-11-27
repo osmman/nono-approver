@@ -53,30 +53,6 @@ func Run() {
 		menu.AddItem(appkit.NewSubMenuItem(editMenu))
 		app.SetMainMenu(menu)
 
-		monitor := appkit.Event_AddLocalMonitorForEventsMatchingMaskHandler(appkit.EventMaskKeyDown, func(event appkit.Event) appkit.Event {
-			if ui.current == nil {
-				return event
-			}
-			window := event.Window()
-			if window.IsNil() {
-				window = app.KeyWindow()
-			}
-			if window.Ptr() != ui.window.Ptr() {
-				return event
-			}
-			switch event.KeyCode() {
-			case 53: // Escape
-				ui.finish(ui.current, false)
-				return appkit.Event{}
-			case 36, 76: // Return and keypad Enter must never activate approval.
-				return appkit.Event{}
-			}
-			return event
-		})
-		if monitor.IsNil() {
-			return
-		}
-		defer appkit.Event_RemoveMonitor(monitor)
 		close(ui.ready)
 		app.Run()
 	})
@@ -149,6 +125,8 @@ func (p *presenter) show(r *review) {
 	deny := appkit.NewButtonWithTitle("Deny")
 	deny.SetFrame(rect(width-222, 15, 90, 30))
 	deny.SetAutoresizingMask(appkit.ViewMinXMargin)
+	deny.SetKeyEquivalent("\x1b") // Escape uses the same native action as clicking Deny.
+	deny.SetKeyEquivalentModifierMask(0)
 	action.Set(deny, func(objc.Object) { p.finish(r, false) })
 	content.AddSubview(deny)
 
@@ -156,7 +134,11 @@ func (p *presenter) show(r *review) {
 	allow.SetFrame(rect(width-124, 15, 108, 30))
 	allow.SetAutoresizingMask(appkit.ViewMinXMargin)
 	allow.SetKeyEquivalent("")
-	action.Set(allow, func(objc.Object) { p.finish(r, true) })
+	action.Set(allow, func(objc.Object) {
+		if permitsButtonActivation(appkit.Application_SharedApplication().CurrentEvent()) {
+			p.finish(r, true)
+		}
+	})
 	content.AddSubview(allow)
 	window.SetDefaultButtonCell(nil)
 	text.SetNextKeyView(deny)
@@ -203,6 +185,17 @@ func (p *presenter) shutdown() {
 
 func rect(x, y, width, height float64) foundation.Rect {
 	return foundation.Rect{Origin: foundation.Point{X: x, Y: y}, Size: foundation.Size{Width: width, Height: height}}
+}
+
+// Only Space intentionally activates a focused Allow button from the keyboard.
+func permitsButtonActivation(event appkit.Event) bool {
+	if !event.IsNil() {
+		switch event.Type() {
+		case appkit.EventTypeKeyDown, appkit.EventTypeKeyUp:
+			return event.CharactersIgnoringModifiers() == " "
+		}
+	}
+	return true
 }
 
 func displayText(s string) string {
