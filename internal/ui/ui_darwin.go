@@ -12,6 +12,7 @@ import (
 )
 
 var ui = &presenter{ready: make(chan struct{}), stopped: make(chan struct{})}
+var reviewSlot = make(chan struct{}, 1) // Shared by nono webhook and Git signing requests.
 
 type presenter struct {
 	ready, stopped chan struct{}
@@ -60,6 +61,14 @@ func Run() {
 
 // Review prompts for a single live request. It must be called off the AppKit thread.
 func Review(ctx context.Context, title, details string) bool {
+	select {
+	case reviewSlot <- struct{}{}:
+		defer func() { <-reviewSlot }()
+	case <-ctx.Done():
+		return false
+	case <-ui.stopped:
+		return false
+	}
 	select {
 	case <-ui.ready:
 	case <-ctx.Done():

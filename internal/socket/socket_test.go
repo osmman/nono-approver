@@ -1,10 +1,21 @@
 package socket
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
+
+func TestSigningSocketIgnoresCallerHome(t *testing.T) {
+	fake := t.TempDir()
+	t.Setenv("HOME", fake)
+	home, err := AccountHome()
+	if err != nil || home == fake || !filepath.IsAbs(home) {
+		t.Fatalf("account home = %q, error = %v", home, err)
+	}
+}
 
 func TestPrivateListener(t *testing.T) {
 	// macOS sun_path is short; use a short, private test directory.
@@ -33,6 +44,28 @@ func TestPrivateListener(t *testing.T) {
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("socket survived close: %v", err)
 	}
+}
+
+func TestReplacesSocketLeftByCrash(t *testing.T) {
+	home, err := os.MkdirTemp("", "na")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(home)
+	crashed, err := Listen(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashed.SetUnlinkOnClose(false) // A crash leaves the socket file behind.
+	crashed.Close()
+	l, err := Listen(home)
+	if errors.Is(err, syscall.EPERM) {
+		t.Skip("cannot connect to Unix sockets in this sandbox")
+	}
+	if err != nil {
+		t.Fatalf("stale socket blocked startup: %v", err)
+	}
+	l.Close()
 }
 
 func TestRejectUnsafeDirectory(t *testing.T) {

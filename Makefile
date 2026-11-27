@@ -4,6 +4,8 @@ APP := build/Nono Approver.app/Contents
 app:
 	mkdir -p "$(APP)/MacOS"
 	go build -trimpath -o "$(APP)/MacOS/nono-approver" .
+	go build -trimpath -o "$(APP)/MacOS/nono-commit-signer" ./cmd/nono-commit-signer
+	codesign --force --sign - "$(APP)/MacOS/nono-commit-signer"
 	cp Info.plist "$(APP)/Info.plist"
 	codesign --force --sign - "build/Nono Approver.app"
 
