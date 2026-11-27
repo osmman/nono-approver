@@ -1,5 +1,5 @@
 {
-  "extends": "opencode-local",
+  "extends": "default",
   "meta": { "name": "approval-smoke", "version": "1.0.0" },
   "workdir": { "access": "read" },
   "network": {

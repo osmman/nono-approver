@@ -1,23 +1,21 @@
 # Nono Approver
 
-A macOS menu-bar app for [nono's unsigned v1 approval webhook](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md). Network and command requests appear in a native window. **Allow once** answers the waiting request; it does not add an allowlist entry. Closing the window or choosing **Deny** blocks the request.
+A macOS menu-bar app for [nono's approval webhook](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md). Network and command requests appear in a native window. **Allow once** answers only the waiting request. **Deny**, Escape or closing the window refuses it.
 
-## Build and run on your Mac
+## Build and run
 
-From a **host terminal**, use Go 1.23+ and the Xcode Command Line Tools. Build from a reviewed checkout that the agents you supervise cannot modify:
+Requires Go 1.23+ and the Xcode Command Line Tools. Build outside nono, from a checkout your agents cannot modify.
 
 ```sh
 make test
 make app
-mkdir -p "$HOME/Applications"
-ditto "build/Nono Approver.app" "$HOME/Applications/Nono Approver.app"
-open "$HOME/Applications/Nono Approver.app"
+open "build/Nono Approver.app"
 ```
 
-This is an ad-hoc-signed local development build; it doesn't require a signing identity. Start it manually before the harness. The app listens only on `~/.nono-approver/approval.sock` (directory `0700`, socket `0600`). Keep the installed app, socket directory, and their parents outside all sandbox write grants. Set the webhook URL to the **literal absolute** path, e.g. `unix:///Users/alice/.nono-approver/approval.sock`.
+The app listens on `~/.nono-approver/approval.sock`. Point a nono approval backend at it with a literal absolute path, for example `unix:///Users/alice/.nono-approver/approval.sock`; see [the example profile](examples/approval-smoke.json) and [the smoke test](docs/smoke.md). Keep the app and `~/.nono-approver` outside every sandbox write grant.
 
-See [the host smoke test](docs/smoke.md) for the first HTTPS request and the command test. Use the local harness policies so unlisted hosts actually prompt. Existing network denials remain denials.
+If the app won't start, run `"build/Nono Approver.app/Contents/MacOS/nono-approver"` to see the error. If it reports the socket is in use but no instance is running (`lsof ~/.nono-approver/approval.sock` prints nothing), a crash left the socket behind; delete it.
 
-**If the app won't start:** launch `"$HOME/Applications/Nono Approver.app/Contents/MacOS/nono-approver"` from a host terminal to see the error. A second instance cannot take over the listener. After a crash, only remove a stale `approval.sock` after quitting all instances and confirming no process has the socket open (`lsof "$HOME/.nono-approver/approval.sock"`).
+## Scope
 
-This milestone reviews a command's executable and arguments. It cannot attest to a Git commit payload or a remote ref update. Keep GPG confirmation in place; exact commit and push review, notarization and pack distribution are later milestones.
+Command approval shows the executable and its arguments. It does not show what a `git commit` or `git push` will contain.
