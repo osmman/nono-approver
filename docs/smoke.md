@@ -51,6 +51,8 @@ git --version
 
 Use an unlisted public HTTPS host; `example.com` is the suggested first probe. No credentials, redirects or alternate proxy settings are needed. If the connection succeeds without a dialog, the test failed: check which profile actually launched and its inherited allowlist. A static `nono why --host` result is not a runtime approval test.
 
+The delegated `git --version` probe ignores the user's global Git config. Apple Git may warn that it cannot write the `xcrun` cache; a printed version and exit status 0 mean the probe passed. No cache write grant is needed.
+
 | Check | Action and pass condition |
 |---|---|
 | Allow once | Network dialog identifies the harness session, `example.com`, port 443 and protocol. Allow once: curl returns successful HTTP headers. Repeat the command: a **new** approval is required. For Git, verify `git` and the separately displayed `--version` argument; allow and see the version. |

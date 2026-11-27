@@ -16,7 +16,10 @@
       "git": {
         "from": {
           "session": {
-            "sandbox": { "fs_read": ["."] },
+            "sandbox": {
+              "fs_read": ["."],
+              "environment": { "set_vars": { "GIT_CONFIG_GLOBAL": "/dev/null" } }
+            },
             "invocation_policy": {
               "default": "deny",
               "approve": [{ "argv": { "exact": ["--version"] }, "backend": "dialog" }]
