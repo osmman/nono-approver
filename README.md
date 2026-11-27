@@ -18,6 +18,8 @@ The app listens on `~/.nono-approver/approval.sock` (nono approvals) and `commit
 
 Only one instance runs at a time; a second one exits with "already running". A socket left behind by a crash is replaced on the next start. To see startup errors, run `"build/Nono Approver.app/Contents/MacOS/nono-approver"` in a terminal.
 
+AI coding sessions: read [AGENTS.md](AGENTS.md) first.
+
 ## Scope
 
 Command approval shows the executable and its arguments. [Commit signing review](docs/commit-review.md) shows the exact commit before GPG signs it. Push review is not implemented.
