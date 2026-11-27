@@ -1,0 +1,29 @@
+{
+  "extends": "opencode-local",
+  "meta": { "name": "approval-smoke", "version": "1.0.0" },
+  "workdir": { "access": "read" },
+  "network": {
+    "approval_backends": {
+      "dialog": { "type": "webhook", "url": "unix:///Users/ACCOUNT/.nono-approver/approval.sock", "timeout_secs": 30 }
+    },
+    "approval_defaults": { "backend": "dialog" }
+  },
+  "command_policies": {
+    "approval_backends": {
+      "dialog": { "type": "webhook", "url": "unix:///Users/ACCOUNT/.nono-approver/approval.sock", "timeout_secs": 30 }
+    },
+    "commands": {
+      "git": {
+        "from": {
+          "session": {
+            "sandbox": { "fs_read": ["."] },
+            "invocation_policy": {
+              "default": "deny",
+              "approve": [{ "argv": { "exact": ["--version"] }, "backend": "dialog" }]
+            }
+          }
+        }
+      }
+    }
+  }
+}

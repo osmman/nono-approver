@@ -1,0 +1,372 @@
+package webhook
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
+	const body = `{
+		"backend":"review",
+		"request":{
+			"capability_type":"network","request_id":"r-1","session_id":"work\u202eevil",
+			"reason":"new host\n\u001b[31m","child_pid":0,
+			"host":"example.test","port":443,"protocol":"tcp",
+			"resolved_ips":["192.0.2.1\u202e"],"future_request_field":{"ignored":true}
+		},
+		"future_field":{"ignored":true}
+	}`
+	called := false
+	h := Handler(func(_ context.Context, title, details string) bool {
+		called = true
+		if title != "Network approval" {
+			t.Errorf("title = %q", title)
+		}
+		for _, want := range []string{
+			`Session: "work\u202eevil"`,
+			`Reason: "new host\n\x1b[31m"`,
+			`Destination: host "example.test", port 443, protocol "tcp"`,
+			`Resolved addresses: "192.0.2.1\u202e"`,
+		} {
+			if !strings.Contains(details, want) {
+				t.Errorf("details missing %q: %s", want, details)
+			}
+		}
+		return true
+	})
+	rec := serve(h, body, "30")
+	if !called {
+		t.Fatal("review callback was not called")
+	}
+	assertDecision(t, rec, "granted")
+}
+
+func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
+	t.Run("literal host without resolved addresses", func(t *testing.T) {
+		body := networkBody(`"host":"192.0.2.5","port":8443,"protocol":"tcp"`)
+		h := Handler(func(_ context.Context, _, details string) bool {
+			if !strings.Contains(details, `Destination: host "192.0.2.5", port 8443`) ||
+				strings.Contains(details, "Resolved addresses:") {
+				t.Errorf("unexpected details: %s", details)
+			}
+			return false
+		})
+		assertDecision(t, serve(h, body, "30"), "denied")
+	})
+	t.Run("command", func(t *testing.T) {
+		body := `{"backend":"review","request":{"capability_type":"command","request_id":"r","session_id":"s","reason":null,"child_pid":24,"command":"git\ncommit","args":["--message","-m\u001b[0m"],"caller":"agent","intercept_rule":"safe-git"},"unknown":1}`
+		h := Handler(func(_ context.Context, title, details string) bool {
+			if title != "Command approval" {
+				t.Errorf("title = %q", title)
+			}
+			for _, want := range []string{
+				`Command: "git\ncommit"`,
+				`argv[0]: "--message"`,
+				`argv[1]: "-m\x1b[0m"`,
+				`Caller: "agent"`,
+				`Intercept rule: "safe-git"`,
+			} {
+				if !strings.Contains(details, want) {
+					t.Errorf("details missing %q: %s", want, details)
+				}
+			}
+			return true
+		})
+		assertDecision(t, serve(h, body, "30"), "granted")
+	})
+}
+
+func TestBodyReadConsumesRequestDeadline(t *testing.T) {
+	calls := 0
+	h := Handler(func(context.Context, string, string) bool {
+		calls++
+		return true
+	})
+	release := make(chan struct{})
+	started := make(chan struct{})
+	body := &gatedBody{
+		reader:  strings.NewReader(commandBody("slow-body")),
+		started: started,
+		release: release,
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Body = body
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Nono-Timeout-Secs", "1")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		h.ServeHTTP(rec, req)
+		close(done)
+	}()
+	<-started
+	timer := time.NewTimer(1100 * time.Millisecond)
+	<-timer.C
+	close(release)
+	<-done
+	assertDecision(t, rec, "timeout")
+	if calls != 0 {
+		t.Fatalf("review callback called %d times for a body read past the deadline", calls)
+	}
+}
+
+func TestLongTimeoutHintIsCappedLocally(t *testing.T) {
+	arrival := time.Now()
+	deadline, ok := requestDeadline(arrival, "3600")
+	if !ok {
+		t.Fatal("long valid timeout hint was rejected")
+	}
+	if want := arrival.Add(maxRequestTimeout); !deadline.Equal(want) {
+		t.Fatalf("deadline = %v, want locally capped %v", deadline, want)
+	}
+}
+
+func TestMalformedAndUnsupportedRequestsFailClosed(t *testing.T) {
+	calls := 0
+	h := Handler(func(context.Context, string, string) bool {
+		calls++
+		return true
+	})
+	bad := serve(h, `{"backend":"review","request":`, "30")
+	if bad.Code < 400 || bad.Code >= 500 {
+		t.Fatalf("malformed status = %d; want 4xx", bad.Code)
+	}
+	unsupported := serve(h, baseRequest("capability"), "30")
+	assertDecision(t, unsupported, "denied")
+	if calls != 0 {
+		t.Fatalf("review callback called %d times for invalid requests", calls)
+	}
+}
+
+func TestNullConsumedFieldsAreMalformed(t *testing.T) {
+	command := commandBody("tool")
+	badCommandArgs := strings.Replace(command, `"args":[]`, `"args":[null]`, 1)
+	badCaller := strings.Replace(command, `"caller":""`, `"caller":null`, 1)
+	badChildPID := strings.Replace(command, `"child_pid":1`, `"child_pid":null`, 1)
+	cases := map[string]string{
+		"argv element": badCommandArgs,
+		"caller":       badCaller,
+		"child pid":    badChildPID,
+		"resolved ip":  networkBody(`"host":"example.test","port":443,"protocol":"tcp","resolved_ips":[null]`),
+	}
+	calls := 0
+	h := Handler(func(context.Context, string, string) bool {
+		calls++
+		return true
+	})
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := serve(h, body, "30")
+			if rec.Code < http.StatusBadRequest || rec.Code >= http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 4xx: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	if calls != 0 {
+		t.Fatalf("review callback called %d times for malformed null fields", calls)
+	}
+}
+
+func TestPerRequestDecisionIsolation(t *testing.T) {
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	h := Handler(func(_ context.Context, _, details string) bool {
+		if strings.Contains(details, `Command: "first"`) {
+			close(firstEntered)
+			<-releaseFirst
+			return true
+		}
+		return false
+	}).(*handler)
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		firstDone <- serve(h, commandBody("first"), "30")
+	}()
+	<-firstEntered
+
+	secondDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		secondDone <- serve(h, commandBody("second"), "30")
+	}()
+	waitFor(t, func() bool { return len(h.queue) == 1 })
+	close(releaseFirst)
+
+	first := <-firstDone
+	second := <-secondDone
+	assertDecision(t, first, "granted")
+	assertDecision(t, second, "denied")
+}
+
+func TestQueueTimeoutDoesNotApproveLateReview(t *testing.T) {
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+	started := make(chan struct{})
+	h := Handler(func(ctx context.Context, _, _ string) bool {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-ctx.Done()
+		return true // A late approval must be discarded.
+	})
+
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		firstDone <- serveContext(h, firstCtx, commandBody("first"), "30")
+	}()
+	<-started
+	second := serve(h, commandBody("queued"), "1")
+	assertDecision(t, second, "timeout")
+	cancelFirst()
+	first := <-firstDone
+	if strings.Contains(first.Body.String(), `"decision":"granted"`) {
+		t.Fatal("late callback result was granted")
+	}
+}
+
+func TestDisconnectedRequestCancelsReviewAndCannotGrant(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	h := Handler(func(ctx context.Context, _, _ string) bool {
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		return true
+	})
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- serveContext(h, ctx, commandBody("disconnect"), "30")
+	}()
+	<-started
+	cancel()
+	<-cancelled
+	rec := <-done
+	if strings.Contains(rec.Body.String(), `"decision":"granted"`) {
+		t.Fatal("disconnected request received a grant")
+	}
+}
+
+func TestQueueOverloadFailsClosed(t *testing.T) {
+	started := make(chan struct{})
+	var startedOnce sync.Once
+	h := Handler(func(ctx context.Context, _, _ string) bool {
+		startedOnce.Do(func() { close(started) })
+		<-ctx.Done()
+		return true
+	}).(*handler)
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		firstDone <- serveContext(h, firstCtx, commandBody("active"), "30")
+	}()
+	<-started
+
+	cancels := make([]context.CancelFunc, 0, queueCapacity)
+	dones := make([]chan *httptest.ResponseRecorder, 0, queueCapacity)
+	for i := 0; i < queueCapacity; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancels = append(cancels, cancel)
+		done := make(chan *httptest.ResponseRecorder, 1)
+		dones = append(dones, done)
+		go func(i int, ctx context.Context, done chan *httptest.ResponseRecorder) {
+			done <- serveContext(h, ctx, commandBody(fmt.Sprintf("queued-%d", i)), "30")
+		}(i, ctx, done)
+		want := i + 1
+		waitFor(t, func() bool { return len(h.queue) == want })
+	}
+
+	overload := serve(h, commandBody("overload"), "30")
+	if overload.Code != http.StatusServiceUnavailable {
+		t.Fatalf("overload status = %d, want 503", overload.Code)
+	}
+
+	cancelFirst()
+	<-firstDone
+	for _, cancel := range cancels {
+		cancel()
+	}
+	for _, done := range dones {
+		<-done
+	}
+}
+
+type gatedBody struct {
+	reader  *strings.Reader
+	started chan struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (b *gatedBody) Read(p []byte) (int, error) {
+	b.once.Do(func() {
+		close(b.started)
+		<-b.release
+	})
+	return b.reader.Read(p)
+}
+
+func (*gatedBody) Close() error { return nil }
+
+func waitFor(t *testing.T, predicate func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for !predicate() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		runtime.Gosched()
+	}
+}
+
+func networkBody(fields string) string {
+	return `{"backend":"review","request":{"capability_type":"network","request_id":"r","session_id":"s","reason":null,"child_pid":0,` + fields + `}}`
+}
+
+func commandBody(command string) string {
+	encoded, _ := json.Marshal(command)
+	return `{"backend":"review","request":{"capability_type":"command","request_id":"r","session_id":"s","reason":null,"child_pid":1,"command":` +
+		string(encoded) + `,"args":[],"caller":"","intercept_rule":""}}`
+}
+
+func baseRequest(kind string) string {
+	return fmt.Sprintf(`{"backend":"review","request":{"capability_type":%q,"request_id":"r","session_id":"s","reason":null,"child_pid":0}}`, kind)
+}
+
+func serve(h http.Handler, body, timeout string) *httptest.ResponseRecorder {
+	return serveContext(h, context.Background(), body, timeout)
+}
+
+func serveContext(h http.Handler, ctx context.Context, body, timeout string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Nono-Timeout-Secs", timeout)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func assertDecision(t *testing.T, rec *httptest.ResponseRecorder, want string) {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		Decision string `json:"decision"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("invalid response JSON %q: %v", rec.Body.String(), err)
+	}
+	if response.Decision != want {
+		t.Fatalf("decision = %q, want %q", response.Decision, want)
+	}
+}
