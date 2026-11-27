@@ -1,6 +1,6 @@
 APP := build/Nono Approver.app/Contents
 
-.PHONY: app test
+.PHONY: app test e2e
 app:
 	mkdir -p "$(APP)/MacOS"
 	go build -trimpath -o "$(APP)/MacOS/nono-approver" .
@@ -9,3 +9,7 @@ app:
 
 test:
 	go test -race ./...
+
+# Real nono against the app's webhook; run outside nono, needs internet.
+e2e:
+	go test -tags e2e -count=1 -timeout 5m -v ./e2e

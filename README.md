@@ -12,6 +12,8 @@ make app
 open "build/Nono Approver.app"
 ```
 
+`make e2e` runs the real nono CLI against the app's webhook with scripted decisions: allow, deny, timeout, missing app and concurrent sessions. It needs internet and must run outside nono.
+
 The app listens on `~/.nono-approver/approval.sock`. Point a nono approval backend at it with a literal absolute path, for example `unix:///Users/alice/.nono-approver/approval.sock`; see [the example profile](examples/approval-smoke.json) and [the smoke test](docs/smoke.md). Keep the app and `~/.nono-approver` outside every sandbox write grant.
 
 If the app won't start, run `"build/Nono Approver.app/Contents/MacOS/nono-approver"` to see the error. If it reports the socket is in use but no instance is running (`lsof ~/.nono-approver/approval.sock` prints nothing), a crash left the socket behind; delete it.

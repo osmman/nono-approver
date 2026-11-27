@@ -1,5 +1,7 @@
 # Smoke test
 
+`make e2e` automates everything here except the dialog itself. Run this manual test to check the window: buttons, Escape, Return and closing.
+
 Requires macOS, nono 0.82 or later, and a build from `make app`. Run everything from the checkout in a terminal outside nono.
 
 ## Setup
