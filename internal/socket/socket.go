@@ -32,6 +32,11 @@ func Listen(home string) (*net.UnixListener, error) {
 
 // Commit reviews use their own listener so each socket serves exactly one protocol.
 const CommitSocket = "commit.sock"
+const PushSocket = "push.sock"
+
+func ListenPush(home string) (*net.UnixListener, error) {
+	return listen(home, PushSocket)
+}
 
 func ListenCommit(home string) (*net.UnixListener, error) {
 	return listen(home, CommitSocket)

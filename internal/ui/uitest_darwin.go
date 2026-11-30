@@ -64,6 +64,20 @@ var samples = []approval.Prompt{
 			{Title: "Changes", Diff: true, Text: "Changed files (1)\nModified \"greeting.txt\" (mode 100644 -> 100644)\n\nFile: Modified \"greeting.txt\" (mode 100644 -> 100644)\n--- before\n+++ after\n@@ -1 +1 @@\n-Hello\n+Hello there\n"},
 		},
 	},
+	{
+		Kind: approval.Push, Summary: "Fast-forward branch update",
+		Sections: []approval.Section{
+			{Title: "Branch update", Fields: []approval.Field{
+				{Label: "Destination", Value: `"git@example.invalid:team/sample.git"`},
+				{Label: "Destination ref", Value: `"refs/heads/main"`},
+				{Label: "Remote tip", Value: "5d532e820a45ad7c279f677a92c994658418326e"},
+				{Label: "Worktree", Value: `"/work/sample-repository"`},
+				{Label: "Source ref", Value: `"refs/heads/feature"`},
+				{Label: "New tip", Value: "1be64f03e875001ea7fbbe56529385706bf24fc9"},
+			}},
+			{Title: "Outgoing commits", Text: `1be64f03e875001ea7fbbe56529385706bf24fc9  "Update the greeting"`},
+		},
+	},
 }
 
 // RunUITest exercises the production presenter with a distinct test bundle.
@@ -82,7 +96,7 @@ func RunUITest(selfTest bool) {
 			dispatch.MainQueue().Async(ui.selfTest)
 			return
 		}
-		names := []string{"Try network request…", "Try command request…", "Try commit review…"}
+		names := []string{"Try network request…", "Try command request…", "Try commit review…", "Try push review…"}
 		for i, prompt := range samples {
 			menuAction(menu, names[i], "", func() {
 				go func() {

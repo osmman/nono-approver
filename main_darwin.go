@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/osmman/nono-approver/internal/commitreview"
+	"github.com/osmman/nono-approver/internal/pushgit"
+	"github.com/osmman/nono-approver/internal/pushreview"
 	"github.com/osmman/nono-approver/internal/socket"
 	"github.com/osmman/nono-approver/internal/ui"
 	"github.com/osmman/nono-approver/internal/webhook"
@@ -17,10 +21,42 @@ import (
 // AppKit must run on the process's initial thread.
 func init() { runtime.LockOSThread() }
 
+// Set only in the isolated e2e build. Production always uses the login account.
+var pushTestHome string
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--review-push" {
+		if err := runPush(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func runPush(args []string) error {
+	home := pushTestHome
+	if home == "" {
+		var err error
+		home, err = socket.AccountHome()
+		if err != nil {
+			return err
+		}
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	template := filepath.Join(filepath.Dir(exe), "..", "Resources", "push-transport")
+	return pushgit.Run(ctx, cwd, home, template, args, os.Stdout)
 }
 
 func run() error {
@@ -39,8 +75,14 @@ func run() error {
 		return err
 	}
 	defer cl.Close()
+	pl, err := socket.ListenPush(home)
+	if err != nil {
+		return err
+	}
+	defer pl.Close()
 	defer serve(l, webhook.Handler(ui.Review)).Close()
 	defer serve(cl, commitreview.Handler(filepath.Dir(cl.Addr().String()), ui.Review)).Close()
+	defer serve(pl, pushreview.Handler(filepath.Dir(pl.Addr().String()), ui.Review)).Close()
 	ui.Run()
 	return nil
 }

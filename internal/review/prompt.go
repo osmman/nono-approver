@@ -8,6 +8,7 @@ const (
 	Network Kind = "Network approval"
 	Command Kind = "Command approval"
 	Commit  Kind = "Commit signing review"
+	Push    Kind = "Git push review"
 )
 
 // Prompt holds the validated display content for one approval request.

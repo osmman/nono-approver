@@ -45,10 +45,11 @@ func diffFromCommon(ctx context.Context, commonDir *os.Root, scratchDir, oldComm
 		if err != nil {
 			return "", err
 		}
-		oldTree, err = reviewCommitTree(data)
+		old, err := parseReviewCommit(data)
 		if err != nil {
 			return "", err
 		}
+		oldTree = old.tree
 	}
 	var changes []reviewChange
 	if err := o.walk("", oldTree, newTree, 0, &changes); err != nil {
@@ -73,30 +74,42 @@ func diffFromCommon(ctx context.Context, commonDir *os.Root, scratchDir, oldComm
 	return body.buf.String(), nil
 }
 
-// Only the tree from this verified historical commit is used; its message
-// and optional signature/metadata headers never reach the review display.
-func reviewCommitTree(data []byte) (string, error) {
-	headers, _, ok := bytes.Cut(data, []byte("\n\n"))
+type reviewCommit struct {
+	tree, parent string
+	merge        bool
+	message      []byte
+}
+
+// Parse a historical commit after its type and object ID have been verified.
+func parseReviewCommit(data []byte) (reviewCommit, error) {
+	headers, message, ok := bytes.Cut(data, []byte("\n\n"))
 	before, rest, found := bytes.Cut(headers, []byte("\n"))
 	tree, treeOK := strings.CutPrefix(string(before), "tree ")
 	bad := errors.New("malformed historical Git commit")
 	if !ok || !found || !treeOK || !reviewOID(tree) || bytes.IndexByte(data, 0) >= 0 {
-		return "", bad
+		return reviewCommit{}, bad
 	}
+	commit := reviewCommit{tree: tree, message: message}
 	lines := strings.Split(string(rest), "\n")
 	for len(lines) > 0 && strings.HasPrefix(lines[0], "parent ") {
-		if !reviewOID(strings.TrimPrefix(lines[0], "parent ")) {
-			return "", bad
+		parent := strings.TrimPrefix(lines[0], "parent ")
+		if !reviewOID(parent) {
+			return reviewCommit{}, bad
+		}
+		if commit.parent == "" {
+			commit.parent = parent
+		} else {
+			commit.merge = true
 		}
 		lines = lines[1:]
 	}
 	if len(lines) < 2 {
-		return "", bad
+		return reviewCommit{}, bad
 	}
 	author, authorOK := strings.CutPrefix(lines[0], "author ")
 	committer, committerOK := strings.CutPrefix(lines[1], "committer ")
 	if !authorOK || !committerOK || !validIdentity(author) || !validIdentity(committer) {
-		return "", bad
+		return reviewCommit{}, bad
 	}
 	extension := false
 	for _, line := range lines[2:] {
@@ -105,11 +118,11 @@ func reviewCommitTree(data []byte) (string, error) {
 		}
 		key, _, ok := strings.Cut(line, " ")
 		if !ok || key == "" || key == "tree" || key == "parent" || key == "author" || key == "committer" {
-			return "", bad
+			return reviewCommit{}, bad
 		}
 		extension = true
 	}
-	return tree, nil
+	return commit, nil
 }
 
 func parseReviewTree(data []byte) (map[string]reviewEntry, error) {

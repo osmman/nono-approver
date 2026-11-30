@@ -3,7 +3,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -11,13 +10,11 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -97,39 +94,9 @@ func run(args []string, in io.Reader, out, status io.Writer, review func(string,
 }
 
 func review(home, cwd, key string, payload []byte) error {
-	dir := filepath.Join(home, ".nono-approver")
-	sockPath := filepath.Join(dir, socket.CommitSocket)
-	if !filepath.IsAbs(home) {
-		return errors.New("expected absolute account home")
-	}
-	// Give an app that is just starting a moment to create its socket.
-	for i := 0; i < 30; i++ {
-		if _, err := os.Lstat(sockPath); err == nil {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if _, err := os.Lstat(sockPath); err != nil {
-		return errors.New("nono-approver is not running")
-	}
-	for _, entry := range []struct {
-		path string
-		mode os.FileMode
-	}{{dir, os.ModeDir | 0700}, {sockPath, os.ModeSocket | 0600}} {
-		info, err := os.Lstat(entry.path)
-		if err != nil {
-			return err
-		}
-		if info.Mode() != entry.mode || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
-			return errors.New("approval socket must be private and owned by the current user")
-		}
-	}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
-		},
-		DisableCompression:     true,
-		MaxResponseHeaderBytes: 8192,
+	transport, err := socket.PrivateTransport(home, socket.CommitSocket)
+	if err != nil {
+		return err
 	}
 	defer transport.CloseIdleConnections()
 	return requestGrant(transport, cwd, key, payload)

@@ -1,0 +1,47 @@
+{
+  "extends": "default",
+  "meta": { "name": "push-review", "version": "1.0.0" },
+  "workdir": { "access": "read" },
+  "command_policies": {
+    "credentials": {
+      "approver": {
+        "type": "local-socket",
+        "mode": "connect",
+        "path": "$HOME/.nono-approver/push.sock",
+        "env_var": "PUSH_REVIEW_SOCKET"
+      }
+    },
+    "commands": {
+      "git": {
+        "executable": "/usr/bin/git",
+        "from": {
+          "session": {
+            "sandbox": { "fs_read": ["."] },
+            "invocation_policy": {
+              "default": "deny",
+              "allow": [
+                { "argv": { "exact": ["--version"] } },
+                { "argv": { "prefix": ["push"] } }
+              ]
+            }
+          }
+        },
+        "intercept": [
+          {
+            "match": { "argv": { "prefix": ["push"] } },
+            "action": {
+              "type": "exec",
+              "command": ["/Applications/Nono Approver.app/Contents/MacOS/nono-approver", "--review-push"]
+            },
+            "sandbox": {
+              "fs_read": [".", "@git:common-dir", "@git:toplevel", "@git:hooks-path", "/Applications/Nono Approver.app", "$HOME/.nono-approver", "/absolute/path/to/remote.git"],
+              "fs_read_file": ["/usr/bin/git", "/bin/sh", "/bin/bash", "@git:config-files"],
+              "fs_write": ["/absolute/path/to/remote.git"],
+              "use_credentials": ["approver"]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

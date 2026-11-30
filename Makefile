@@ -1,15 +1,17 @@
-APP := build/Nono Approver.app/Contents
+APP_BUNDLE := build/Nono Approver.app
+APP := $(APP_BUNDLE)/Contents
 UI_TEST_APP := build/Nono Approver UI Tests.app
 UI_TEST_BIN := $(UI_TEST_APP)/Contents/MacOS/nono-ui-test
 
-.PHONY: app test e2e ui-test-app test-ui test-ui-manual test-ui-banner
+.PHONY: app test e2e test-push ui-test-app test-ui test-ui-manual test-ui-banner
 app:
-	mkdir -p "$(APP)/MacOS"
+	mkdir -p "$(APP)/MacOS" "$(APP)/Resources/push-transport/refs" "$(APP)/Resources/push-transport/objects"
+	printf 'ref: refs/heads/unused\n' > "$(APP)/Resources/push-transport/HEAD"
 	go build -trimpath -o "$(APP)/MacOS/nono-approver" .
 	go build -trimpath -o "$(APP)/MacOS/nono-commit-signer" ./cmd/nono-commit-signer
 	codesign --force --sign - "$(APP)/MacOS/nono-commit-signer"
 	cp Info.plist "$(APP)/Info.plist"
-	codesign --force --sign - "build/Nono Approver.app"
+	codesign --force --sign - "$(APP_BUNDLE)"
 
 ui-test-app:
 	mkdir -p "$(UI_TEST_APP)/Contents/MacOS"
@@ -19,7 +21,11 @@ ui-test-app:
 	codesign --verify --strict "$(UI_TEST_APP)"
 
 test-ui: ui-test-app
-	"$(UI_TEST_BIN)" --self-test
+	@set -e; output=$$(mktemp -d "$(CURDIR)/build/ui-test.XXXXXXXX"); \
+	trap 'rm -rf "$$output"' EXIT; \
+	open -n -W --stdout "$$output/stdout" --stderr "$$output/stderr" "$(UI_TEST_APP)" --args --self-test; \
+	cat "$$output/stdout" "$$output/stderr"; \
+	grep -qx 'PASS packaged AppKit review' "$$output/stdout"
 
 test-ui-manual: ui-test-app
 	open "$(UI_TEST_APP)"
@@ -33,3 +39,6 @@ test:
 # Real nono against the app's webhook; run outside nono, needs internet.
 e2e:
 	go test -tags e2e -count=1 -timeout 5m -v ./e2e
+
+test-push:
+	go test -tags e2e -count=1 -timeout 5m -v ./e2e -run '^TestPushReview'

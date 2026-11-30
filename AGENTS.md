@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guide for AI coding sessions working on this repository. Read it before changing anything. User-facing docs are [README.md](README.md), [docs/smoke.md](docs/smoke.md) and [docs/commit-review.md](docs/commit-review.md); this file explains why the code is the way it is and how to work here.
+Guide for AI coding sessions working on this repository. Read it before changing anything. User-facing docs include the [README](README.md), [smoke checks](docs/smoke.md), [commit signing review](docs/commit-review.md) and [push review](docs/push-review.md).
 
 ## Purpose
 
@@ -16,17 +16,19 @@ Hard requirements from the owner:
 
 | Path | What it does |
 |---|---|
-| `main_darwin.go` | Opens both sockets, serves them, runs the AppKit loop. |
+| `main_darwin.go` | Serves the approval sockets and runs AppKit. Its push-client mode runs in the command sandbox. |
 | `internal/ui` | Native AppKit dialog via `github.com/tmc/apple`. `Review` serializes dialogs and fails closed. |
 | `internal/webhook` | nono [approval webhook v1](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md) (unsigned): network and command requests, queue, deadlines. |
 | `internal/socket` | Private `~/.nono-approver/` (0700), sockets (0600), stale-socket replacement, account home lookup. |
 | `internal/commitreview` | `POST /commit-review`: parses Git's unsigned commit, reads refs and hash-verified objects without running repo code, renders message and diff, rechecks branch after the dialog. |
 | `cmd/nono-commit-signer` | Git `gpg.openpgp.program`: sends the exact bytes for review, then runs GPG on those bytes. |
+| `internal/pushreview` | Serves `POST /push-review`, verifies outgoing history and returns a grant bound to the exact update. |
+| `internal/pushgit` | Resolves an ordinary `git push` and sends the approved commit ID with a lease on the expected destination tip. |
 | `e2e/uitest/` | With the `uitest` build tag, a separate test app exercises the production review window and notification callbacks with synthetic requests. |
 | `e2e/` | Build tag `e2e`: real nono CLI, Git and GPG against the real handlers; only the dialog is scripted. |
 | `examples/approval-smoke.json` | Minimal nono profile (extends built-in `default`) that routes approvals to the app. |
 
-Sockets: `approval.sock` for nono, `commit.sock` for the signer. Both live in the login account's home (looked up from the OS, not `$HOME`, so the signer cannot be pointed elsewhere by its caller).
+The login account's home contains the app's private directory. It holds `approval.sock` for nono, `commit.sock` for signing and `push.sock` for push review. Clients look up the account home from the OS.
 
 ## Key decisions and why
 
@@ -40,7 +42,7 @@ Sockets: `approval.sock` for nono, `commit.sock` for the signer. Both live in th
 
 ## Known limits (do not claim more)
 
-- macOS nono 0.82 lets sandboxed processes connect to any Unix socket by default. An agent can send requests to both sockets; it cannot answer them. The real protection is that the sandbox cannot write `~/.nono-approver`.
+- On macOS, regular nono 0.82 sessions can connect to Unix sockets by default. Mediated commands need a connect grant. Keep `~/.nono-approver` protected from sandbox writes.
 - The signer is opt-in. Anything that can choose another signing program or reach the GPG agent directly can sign without review. Keep per-signature pinentry.
 - GPG runs with the caller's environment, which decides the GPG home and agent: it can change who signs or block signing, never what is signed.
 - Commit review refuses merges, amends, detached HEAD, SHA-256 repositories, binary/symlink/submodule changes and oversized commits instead of showing a partial review.
@@ -68,9 +70,8 @@ Sandbox gotchas: new Go modules must be downloaded on the host first (the sandbo
 
 ## Status and next steps
 
-Done: network and command approval (verified live in two concurrent agent sessions, including timeout, quit and Escape) and commit signing review. The macOS arm64 host baseline passed all 11 e2e cases with nono 0.82.0, including four real Git/GPG cases.
+Network and command approval, commit signing and single-branch fast-forward push review are implemented. Use `make test-push` to check the push flow with isolated profiles and a disposable bare repository.
 
 Next, in order:
-1. **Push review**: one named fast-forward ref update, bound to the destination, the exact source commit and the expected remote tip; ask again or deny if they change. Test against a local bare remote. Defer force, delete, mirror and multi-ref pushes.
-2. **Distribution**: signed, notarized `.app` plus a public nono pack (`osmman/nono-approver`) with the policy, composed with `--extends`. Investigate whether `nono pull` can deliver the app and how a shared profile can reference the per-user absolute socket path (whether nono expands `$HOME` in webhook URLs is untested; test it on two accounts instead of assuming).
-3. **GPG**: only after the above, consider whether pinentry is still needed as a second human check. Do not weaken global GPG settings.
+1. **Distribution.** Prepare the signed, notarized `.app` and a public nono pack (`osmman/nono-approver`) that composes with `--extends`. Investigate whether `nono pull` can deliver the app. Verify per-account socket expansion in webhook URLs on two accounts.
+2. **GPG.** After distribution, consider whether pinentry is still needed as a second human check. Preserve global GPG settings.

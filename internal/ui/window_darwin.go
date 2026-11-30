@@ -26,6 +26,9 @@ func newReviewWindow(prompt approval.Prompt, result func(bool)) *reviewWindow {
 	case approval.Command:
 		symbol = "terminal"
 		size.Height = 450
+	case approval.Push:
+		symbol = "arrow.up.circle"
+		size = corefoundation.CGSize{Width: 740, Height: 560}
 	case approval.Commit:
 		symbol = "signature"
 		size = corefoundation.CGSize{Width: 740, Height: 560}

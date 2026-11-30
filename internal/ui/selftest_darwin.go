@@ -147,21 +147,30 @@ func (p *presenter) testPackagedReview() error {
 		return true
 	})
 	for _, action := range []struct {
-		name  string
-		allow bool
-		send  func(*reviewWindow) bool
+		name   string
+		sample int
+		allow  bool
+		send   func(*reviewWindow) bool
 	}{
-		{"close", false, func(w *reviewWindow) bool {
+		{"close", 2, false, func(w *reviewWindow) bool {
 			w.window.PerformClose(nil)
 			return true
 		}},
-		{"focused Space", true, (*reviewWindow).sendSpace},
+		{"focused Space", 3, true, (*reviewWindow).sendSpace},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		result := make(chan bool, 1)
-		go func() { result <- Review(ctx, samples[2]) }()
+		prompt := samples[action.sample]
+		go func() { result <- Review(ctx, prompt) }()
 		if !waitFor(func() bool { return p.window != nil && p.window.window.IsKeyWindow() }) ||
-			!onMain(func() bool { return p.window != nil && action.send(p.window) }) {
+			!onMain(func() bool {
+				if p.window == nil || p.window.window.Title() != string(prompt.Kind) {
+					return false
+				}
+				text := appkit.NSTextViewFromID(p.window.window.InitialFirstResponder().GetID())
+				want, _ := reviewDetails(prompt)
+				return text.AttributedString().String() == want && action.send(p.window)
+			}) {
 			cancel()
 			return fmt.Errorf("could not exercise %s on a review window", action.name)
 		}

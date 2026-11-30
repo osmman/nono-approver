@@ -16,7 +16,7 @@ open "build/Nono Approver.app"
 
 `make test-ui` checks the native review window and notification callbacks in a separate test app using synthetic requests. [Manual UI and banner checks](docs/smoke.md#isolated-ui-checks)
 
-The app listens on `~/.nono-approver/approval.sock` (nono approvals) and `commit.sock` (commit signing). Point a nono approval backend at it with a literal absolute path, for example `unix:///Users/alice/.nono-approver/approval.sock`; see [the example profile](examples/approval-smoke.json) and [the smoke test](docs/smoke.md). Keep the app and `~/.nono-approver` outside every sandbox write grant.
+The app listens on `~/.nono-approver/approval.sock` for nono requests, `commit.sock` for signing and `push.sock` for push reviews. Point a nono approval backend at `approval.sock` using a literal absolute URL such as `unix:///Users/alice/.nono-approver/approval.sock`. Keep the bundle and its socket directory outside every sandbox write grant. [Example profile](examples/approval-smoke.json) · [Smoke test](docs/smoke.md)
 
 Only one instance runs at a time; a second one exits with "already running". A socket left behind by a crash is replaced on the next start. To see startup errors, run `"build/Nono Approver.app/Contents/MacOS/nono-approver"` in a terminal.
 
@@ -26,4 +26,6 @@ AI coding sessions: read [AGENTS.md](AGENTS.md) first.
 
 ## Scope
 
-Network reviews show the host, port, protocol and resolved addresses. Command reviews list the executable and each numbered argument, including empty arguments. Commit reviews show the message, signing details and verified diff. Added and removed lines keep their `+` and `-` markers. Push review is not implemented. [Commit signing review](docs/commit-review.md)
+Network reviews show the host, port, protocol and resolved addresses. Command reviews list the executable and each numbered argument, including empty arguments. Commit reviews show the message, signing details and verified diff. Added and removed lines keep their `+` and `-` markers. [Commit signing review](docs/commit-review.md)
+
+Push reviews show the destination, both branch tips and the full list of outgoing commits before one existing branch advances. [Git push review](docs/push-review.md)
