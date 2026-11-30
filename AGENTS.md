@@ -17,11 +17,12 @@ Hard requirements from the owner:
 | Path | What it does |
 |---|---|
 | `main_darwin.go` | Opens both sockets, serves them, runs the AppKit loop. |
-| `internal/ui` | Native dialog (DarwinKit/AppKit). `Review` is the only entry point; it serializes dialogs and fails closed. |
+| `internal/ui` | Native AppKit dialog via `github.com/tmc/apple`. `Review` serializes dialogs and fails closed. |
 | `internal/webhook` | nono [approval webhook v1](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md) (unsigned): network and command requests, queue, deadlines. |
 | `internal/socket` | Private `~/.nono-approver/` (0700), sockets (0600), stale-socket replacement, account home lookup. |
 | `internal/commitreview` | `POST /commit-review`: parses Git's unsigned commit, reads refs and hash-verified objects without running repo code, renders message and diff, rechecks branch after the dialog. |
 | `cmd/nono-commit-signer` | Git `gpg.openpgp.program`: sends the exact bytes for review, then runs GPG on those bytes. |
+| `e2e/uitest/` | With the `uitest` build tag, a separate test app exercises the production review window and notification callbacks with synthetic requests. |
 | `e2e/` | Build tag `e2e`: real nono CLI, Git and GPG against the real handlers; only the dialog is scripted. |
 | `examples/approval-smoke.json` | Minimal nono profile (extends built-in `default`) that routes approvals to the app. |
 
@@ -47,6 +48,7 @@ Sockets: `approval.sock` for nono, `commit.sock` for the signer. Both live in th
 ## Working in this repository
 
 - Use the `Makefile`: `make test`, `make app`, `make e2e`. Add a target instead of giving the owner commands to paste.
+- Use Go 1.25+ for the AppKit and UserNotifications bindings.
 - Work on a branch in this repository. Never keep drafts, patches or build output elsewhere; scratch goes in the ignored `build/` and gets cleaned up.
 - Never create files in anyone's home directory (no `mktemp -d "$HOME/..."`). Use `mktemp -d` or `build/`.
 - Docs must be generic: no personal profile names, launchers, log paths or machine paths.
@@ -59,13 +61,14 @@ Sockets: `approval.sock` for nono, `commit.sock` for the signer. Both live in th
 |---|---|---|
 | Inside a nono session | `go test -race -skip TestSupervisorDisconnectCancelsReview ./...` | That test needs a Unix-socket connect, which the sandbox blocks. `go vet -tags e2e ./e2e` compiles the e2e suite; the tests themselves skip inside nono. |
 | Host terminal | `make test && make e2e` | e2e needs nono, `gpg` in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`, and internet. |
+| Packaged UI tests | `make test-ui` | Checks the menu, keyboard and notification callbacks. `make test-ui-banner` checks a real Notification Center click in a logged-in macOS session. |
 | Manual | [docs/smoke.md](docs/smoke.md) | Only the window itself: buttons, Escape, Return, closing. |
 
 Sandbox gotchas: new Go modules must be downloaded on the host first (the sandbox cannot write Go's checksum database); nested `nono run` and `gpg-agent` do not start inside nono.
 
 ## Status and next steps
 
-Done: network and command approval (verified live in two concurrent agent sessions, including timeout, quit and Escape) and commit signing review. The commit-signing e2e tests (`e2e/commit_test.go`) have not yet been seen passing on a host; run `make e2e` first and fix any failure before starting new work.
+Done: network and command approval (verified live in two concurrent agent sessions, including timeout, quit and Escape) and commit signing review. The macOS arm64 host baseline passed all 11 e2e cases with nono 0.82.0, including four real Git/GPG cases.
 
 Next, in order:
 1. **Push review**: one named fast-forward ref update, bound to the destination, the exact source commit and the expected remote tip; ask again or deny if they change. Test against a local bare remote. Defer force, delete, mirror and multi-ref pushes.

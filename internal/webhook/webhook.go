@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/osmman/nono-approver/internal/review"
 )
 
 const (
@@ -25,22 +27,21 @@ const (
 // Handler implements the unsigned nono approval webhook v1 endpoint.
 // review must honor ctx cancellation; a decision returned after the deadline
 // is discarded.
-func Handler(review func(context.Context, string, string) bool) http.Handler {
-	h := &handler{review: review, queue: make(chan *pendingReview, queueCapacity)}
+func Handler(decide func(context.Context, review.Prompt) bool) http.Handler {
+	h := &handler{review: decide, queue: make(chan *pendingReview, queueCapacity)}
 	go h.run()
 	return h
 }
 
 type handler struct {
-	review func(context.Context, string, string) bool
+	review func(context.Context, review.Prompt) bool
 	queue  chan *pendingReview
 }
 
 type pendingReview struct {
 	ctx      context.Context
 	deadline time.Time
-	title    string
-	details  string
+	prompt   review.Prompt
 	result   chan bool
 }
 
@@ -49,7 +50,7 @@ func (h *handler) run() {
 		if req.ctx.Err() != nil || !time.Now().Before(req.deadline) {
 			continue
 		}
-		approved := h.review != nil && h.review(req.ctx, req.title, req.details)
+		approved := h.review != nil && h.review(req.ctx, req.prompt)
 		if req.ctx.Err() != nil || !time.Now().Before(req.deadline) {
 			approved = false
 		}
@@ -88,7 +89,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "malformed approval request", http.StatusBadRequest)
 		return
 	}
-	title, details, supported, err := renderRequest(env.Request)
+	prompt, supported, err := renderRequest(env.Request)
 	if expired(deadline) {
 		writeTimeout(w, r)
 		return
@@ -105,8 +106,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	job := &pendingReview{
 		ctx:      ctx,
 		deadline: deadline,
-		title:    title,
-		details:  details,
+		prompt:   prompt,
 		result:   make(chan bool, 1),
 	}
 	if expired(deadline) {
@@ -231,7 +231,7 @@ func (r requestCommon) details() ([]string, error) {
 	return lines, nil
 }
 
-func renderRequest(raw json.RawMessage) (title, details string, supported bool, err error) {
+func renderRequest(raw json.RawMessage) (prompt review.Prompt, supported bool, err error) {
 	var kind struct {
 		CapabilityType *string `json:"capability_type"`
 	}
@@ -257,8 +257,9 @@ func renderRequest(raw json.RawMessage) (title, details string, supported bool, 
 			err = errors.New("invalid network request")
 			return
 		}
-		lines = append(lines, "Destination: host "+strconv.QuoteToASCII(*req.Host)+
-			", port "+strconv.Itoa(*req.Port)+", protocol "+strconv.QuoteToASCII(*req.Protocol))
+		prompt.Summary = "Destination: host " + strconv.QuoteToASCII(*req.Host) +
+			", port " + strconv.Itoa(*req.Port) + ", protocol " + strconv.QuoteToASCII(*req.Protocol)
+		lines = append(lines, prompt.Summary)
 		if len(req.ResolvedIPs) > 0 {
 			addresses := make([]string, len(req.ResolvedIPs))
 			for i, address := range req.ResolvedIPs {
@@ -270,7 +271,7 @@ func renderRequest(raw json.RawMessage) (title, details string, supported bool, 
 			}
 			lines = append(lines, "Resolved addresses: "+strings.Join(addresses, ", "))
 		}
-		title, supported = "Network approval", true
+		prompt.Title, supported = "Network approval", true
 	case "command":
 		var req commandRequest
 		if err = json.Unmarshal(raw, &req); err != nil {
@@ -285,7 +286,8 @@ func renderRequest(raw json.RawMessage) (title, details string, supported bool, 
 			err = errors.New("invalid command request")
 			return
 		}
-		lines = append(lines, "Command: "+strconv.QuoteToASCII(*req.Command))
+		prompt.Summary = "Command: " + strconv.QuoteToASCII(*req.Command)
+		lines = append(lines, prompt.Summary)
 		for i, arg := range req.Args {
 			if arg == nil {
 				err = errors.New("args contains null")
@@ -299,11 +301,11 @@ func renderRequest(raw json.RawMessage) (title, details string, supported bool, 
 		if *req.InterceptRule != "" {
 			lines = append(lines, "Intercept rule: "+strconv.QuoteToASCII(*req.InterceptRule))
 		}
-		title, supported = "Command approval", true
+		prompt.Title, supported = "Command approval", true
 	default:
-		return "", "", false, nil
+		return review.Prompt{}, false, nil
 	}
-	details = strings.Join(lines, "\n")
+	prompt.Details = strings.Join(lines, "\n")
 	return
 }
 

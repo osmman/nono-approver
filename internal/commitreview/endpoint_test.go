@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/osmman/nono-approver/internal/review"
 )
 
 func TestSigningEndpointBindsDisplayedSnapshot(t *testing.T) {
@@ -54,7 +56,11 @@ func TestSigningEndpointBindsDisplayedSnapshot(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	h := Handler(t.TempDir(), func(_ context.Context, _, details string) bool {
+	h := Handler(t.TempDir(), func(_ context.Context, prompt review.Prompt) bool {
+		details := prompt.Details
+		if prompt.Title != "Sign this Git commit?" || prompt.Summary != `Branch: "refs/heads/main" · Requested OpenPGP key: "key for fixture"` {
+			t.Errorf("unexpected prompt title %q or summary %q", prompt.Title, prompt.Summary)
+		}
 		for _, want := range []string{"key for fixture", "note.txt", "reviewed content", "Reviewed subject", "Complete message body", "main"} {
 			if !strings.Contains(details, want) {
 				t.Fatalf("preview missing %q: %s", want, details)
@@ -81,7 +87,7 @@ func TestSigningEndpointBindsDisplayedSnapshot(t *testing.T) {
 
 	dropped, disconnect := context.WithCancel(ctx)
 	defer disconnect()
-	h = Handler(t.TempDir(), func(context.Context, string, string) bool {
+	h = Handler(t.TempDir(), func(context.Context, review.Prompt) bool {
 		disconnect()
 		return true
 	})
@@ -89,7 +95,7 @@ func TestSigningEndpointBindsDisplayedSnapshot(t *testing.T) {
 		t.Fatal("returned a grant after the signer disconnected")
 	}
 
-	h = Handler(t.TempDir(), func(context.Context, string, string) bool {
+	h = Handler(t.TempDir(), func(context.Context, review.Prompt) bool {
 		// Both branches are unborn, so comparing commit IDs alone misses this.
 		git("symbolic-ref", "HEAD", "refs/heads/other")
 		return true

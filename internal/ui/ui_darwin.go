@@ -2,65 +2,78 @@ package ui
 
 import (
 	"context"
-	"strings"
+	"crypto/rand"
 
-	"github.com/progrium/darwinkit/dispatch"
-	"github.com/progrium/darwinkit/helper/action"
-	"github.com/progrium/darwinkit/macos/appkit"
-	"github.com/progrium/darwinkit/macos/foundation"
-	"github.com/progrium/darwinkit/objc"
+	approval "github.com/osmman/nono-approver/internal/review"
+	"github.com/tmc/apple/appkit"
+	"github.com/tmc/apple/corefoundation"
+	"github.com/tmc/apple/dispatch"
+	"github.com/tmc/apple/foundation"
+	"github.com/tmc/apple/objc"
 )
 
 var ui = &presenter{ready: make(chan struct{}), stopped: make(chan struct{})}
-var reviewSlot = make(chan struct{}, 1) // Shared by nono webhook and Git signing requests.
+var reviewSlot = make(chan struct{}, 1) // Shared by webhook and Git signing requests.
 
 type presenter struct {
 	ready, stopped chan struct{}
-	// The current request and its window are owned by the AppKit thread.
-	current *review
-	window  appkit.Window
+	// Everything below belongs to the AppKit thread.
+	app           appkit.NSApplication
+	name          string
+	current       *review
+	window        *reviewWindow
+	item          appkit.NSStatusItem
+	reviewItem    appkit.NSMenuItem
+	alertItem     appkit.NSMenuItem
+	useAlerts     bool
+	alertStatus   notificationAlertStatus
+	notifications *notificationPresenter
 }
 
-// Run runs the app once. The caller must lock the initial OS thread in main's init.
-func Run() {
-	objc.WithAutoreleasePool(func() {
-		defer ui.shutdown()
-		app := appkit.Application_SharedApplication()
-		app.SetActivationPolicy(appkit.ApplicationActivationPolicyAccessory)
-		quit := func(objc.Object) {
-			ui.shutdown()
-			app.Stop(nil)
-			// Wake AppKit if Stop was called during menu tracking.
-			event := appkit.Event_OtherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(
-				appkit.EventTypeApplicationDefined, foundation.Point{}, 0, 0, 0, nil, 0, 0, 0)
-			app.PostEventAtStart(event, false)
-		}
+// Run runs the menu bar app on the initial OS thread.
+func Run() { ui.run("Nono Approver", nil) }
 
-		bar := appkit.StatusBar_SystemStatusBar()
-		item := bar.StatusItemWithLength(appkit.VariableStatusItemLength)
-		item.Button().SetTitle("nono")
-		statusMenu := appkit.NewMenu()
-		statusMenu.AddItem(appkit.NewMenuItemWithAction("Quit nono-approver", "", quit))
-		item.SetMenu(statusMenu)
-		defer bar.RemoveStatusItem(item)
-
-		menu, appMenu, editMenu := appkit.NewMenu(), appkit.NewMenu(), appkit.NewMenu()
-		appMenu.SetTitle("nono-approver")
-		appMenu.AddItem(appkit.NewMenuItemWithAction("Quit nono-approver", "q", quit))
-		editMenu.SetTitle("Edit")
-		editMenu.AddItemWithTitleActionKeyEquivalent("Copy", objc.Sel("copy:"), "c")
-		editMenu.AddItemWithTitleActionKeyEquivalent("Select All", objc.Sel("selectAll:"), "a")
-		menu.AddItem(appkit.NewSubMenuItem(appMenu))
-		menu.AddItem(appkit.NewSubMenuItem(editMenu))
-		app.SetMainMenu(menu)
-
-		close(ui.ready)
-		app.Run()
+func (p *presenter) run(name string, extraMenuItems func(appkit.NSMenu)) {
+	objc.AutoreleasePool(func() {
+		p.name = name
+		p.app = appkit.GetNSApplicationClass().SharedApplication()
+		p.app.SetActivationPolicy(appkit.NSApplicationActivationPolicyAccessory)
+		p.useAlerts = foundation.GetUserDefaultsClass().StandardUserDefaults().BoolForKey(useNotificationsKey)
+		p.notifications = newNotificationPresenter(p.reveal, func(status notificationAlertStatus) {
+			p.alertStatus = status
+			p.updateMenu()
+			if p.useAlerts && status != notificationAlertsAvailable && p.current != nil && p.window == nil {
+				p.reveal(p.current.id)
+			}
+		})
+		delegate := appkit.NewNSApplicationDelegate(appkit.NSApplicationDelegateConfig{
+			DidFinishLaunching: func(foundation.NSNotification) {
+				p.installMenu(extraMenuItems)
+				close(p.ready)
+			},
+			DidBecomeActive: func(foundation.NSNotification) {
+				if p.useAlerts {
+					p.notifications.refreshSettings()
+				}
+			},
+			WillTerminate: func(foundation.NSNotification) { p.shutdown() },
+		})
+		p.app.SetDelegate(delegate)
+		defer func() {
+			p.shutdown()
+			p.app.SetDelegate(nil)
+			objc.Send[struct{}](delegate.GetID(), objc.Sel("release"))
+			if p.item.ID != 0 {
+				appkit.GetNSStatusBarClass().SystemStatusBar().RemoveStatusItem(p.item)
+				p.item.Release()
+			}
+		}()
+		p.app.Run()
 	})
 }
 
-// Review prompts for a single live request. It must be called off the AppKit thread.
-func Review(ctx context.Context, title, details string) bool {
+// Review prompts for one live request. Call it off the AppKit thread.
+func Review(ctx context.Context, prompt approval.Prompt) bool {
 	select {
 	case reviewSlot <- struct{}{}:
 		defer func() { <-reviewSlot }()
@@ -76,138 +89,90 @@ func Review(ctx context.Context, title, details string) bool {
 	case <-ui.stopped:
 		return false
 	}
-	r := &review{ctx: ctx, title: title, details: details, result: make(chan bool, 1)}
-	if !r.approved(true, ui.stopped) {
-		return false
-	}
+	r := &review{ctx: ctx, prompt: prompt, id: rand.Text(), result: make(chan bool, 1)}
 	queue := dispatch.MainQueue()
-	queue.DispatchAsync(func() {
-		objc.WithAutoreleasePool(func() { ui.show(r) })
-	})
+	queue.Async(func() { ui.present(r) })
 	allow := r.wait(ui.stopped)
 	if !r.live() && !closed(ui.stopped) {
-		queue.DispatchAsync(func() {
-			objc.WithAutoreleasePool(func() { ui.finish(r, false) })
-		})
+		queue.Async(func() { ui.finish(r, false) })
 	}
 	return allow
 }
 
-func (p *presenter) show(r *review) {
+func (p *presenter) accept(r *review) bool {
 	if !r.approved(true, p.stopped) {
-		return
+		return false
 	}
 	if p.current != nil {
 		if p.current.live() {
 			r.result <- false
-			return
+			return false
 		}
 		p.finish(p.current, false)
 	}
+	p.current = r
+	p.updateMenu()
+	return true
+}
 
-	const width, height = 640, 400
-	const style = appkit.WindowStyleMaskTitled | appkit.WindowStyleMaskClosable | appkit.WindowStyleMaskResizable
-	window := appkit.NewWindowWithSizeAndStyle(width, height, style)
-	window.Retain()
-	window.SetReleasedWhenClosed(false)
-	window.SetRestorable(false)
-	window.SetTitle(displayText(r.title))
-	window.SetContentMinSize(foundation.Size{Width: 340, Height: 200})
-	content := window.ContentView()
+func (p *presenter) present(r *review) {
+	if !p.accept(r) {
+		return
+	}
+	if p.useAlerts {
+		p.notifications.deliver(r.id)
+	} else {
+		p.reveal(r.id)
+	}
+}
 
-	scroll := appkit.NewScrollableTextView()
-	scroll.SetTranslatesAutoresizingMaskIntoConstraints(true)
-	scroll.SetFrame(rect(16, 58, width-32, height-74))
-	scroll.SetAutoresizingMask(appkit.ViewWidthSizable | appkit.ViewHeightSizable)
-	scroll.SetHasVerticalScroller(true)
-	text := scroll.ContentTextView()
-	text.SetEditable(false)
-	text.SetSelectable(true)
-	text.SetRichText(false)
-	text.SetAllowsUndo(false)
-	text.SetAutomaticLinkDetectionEnabled(false)
-	text.SetAutomaticDataDetectionEnabled(false)
-	text.SetFont(appkit.Font_MonospacedSystemFontOfSizeWeight(13, appkit.FontWeightRegular))
-	text.SetString(displayText(r.details))
-	content.AddSubview(scroll)
-
-	deny := appkit.NewButtonWithTitle("Deny")
-	deny.SetFrame(rect(width-222, 15, 90, 30))
-	deny.SetAutoresizingMask(appkit.ViewMinXMargin)
-	deny.SetKeyEquivalent("\x1b") // Escape uses the same native action as clicking Deny.
-	deny.SetKeyEquivalentModifierMask(0)
-	action.Set(deny, func(objc.Object) { p.finish(r, false) })
-	content.AddSubview(deny)
-
-	allow := appkit.NewButtonWithTitle("Allow once")
-	allow.SetFrame(rect(width-124, 15, 108, 30))
-	allow.SetAutoresizingMask(appkit.ViewMinXMargin)
-	allow.SetKeyEquivalent("")
-	action.Set(allow, func(objc.Object) {
-		if permitsButtonActivation(appkit.Application_SharedApplication().CurrentEvent()) {
-			p.finish(r, true)
-		}
-	})
-	content.AddSubview(allow)
-	window.SetDefaultButtonCell(nil)
-	text.SetNextKeyView(deny)
-	deny.SetNextKeyView(allow)
-	allow.SetNextKeyView(text)
-	window.SetInitialFirstResponder(text)
-
-	delegate := &appkit.WindowDelegate{}
-	delegate.SetWindowShouldClose(func(appkit.Window) bool {
-		// Close bypasses this hook; the native close button always denies.
-		p.finish(r, false)
-		return false
-	})
-	window.SetDelegate(delegate)
-	p.current, p.window = r, window
+func (p *presenter) reveal(id string) {
+	r := p.current
+	if r == nil || r.id != id {
+		return
+	}
 	if !r.approved(true, p.stopped) {
 		p.finish(r, false)
 		return
 	}
-	window.Center()
-	window.MakeKeyAndOrderFront(nil)
-	appkit.Application_SharedApplication().ActivateIgnoringOtherApps(true)
+	if p.window == nil {
+		p.notifications.withdraw(r.id)
+		p.window = newReviewWindow(r.prompt.Title, r.prompt.Summary, r.prompt.Details, func(allow bool) { p.finish(r, allow) })
+	}
+	p.window.show()
+	appkit.GetNSRunningApplicationClass().CurrentApplication().ActivateWithOptions(appkit.NSApplicationActivateIgnoringOtherApps)
 }
 
 func (p *presenter) finish(r *review, allow bool) {
 	if p.current != r {
 		return
 	}
-	window := p.window
-	p.current, p.window = nil, appkit.Window{}
-	window.Close()
-	window.Autorelease() // Keep the sender and its Go action alive until AppKit unwinds.
+	p.current = nil
+	p.notifications.withdraw(r.id)
+	if p.window != nil {
+		p.window.close()
+		p.window = nil
+	}
+	p.updateMenu()
 	r.result <- r.approved(allow, p.stopped)
 }
 
 func (p *presenter) shutdown() {
-	if !closed(p.stopped) {
-		close(p.stopped)
+	if closed(p.stopped) {
+		return
 	}
+	close(p.stopped)
 	if p.current != nil {
 		p.finish(p.current, false)
 	}
+	p.notifications.close()
 }
 
-func rect(x, y, width, height float64) foundation.Rect {
-	return foundation.Rect{Origin: foundation.Point{X: x, Y: y}, Size: foundation.Size{Width: width, Height: height}}
-}
-
-// Only Space intentionally activates a focused Allow button from the keyboard.
-func permitsButtonActivation(event appkit.Event) bool {
-	if !event.IsNil() {
-		switch event.Type() {
-		case appkit.EventTypeKeyDown, appkit.EventTypeKeyUp:
-			return event.CharactersIgnoringModifiers() == " "
-		}
-	}
-	return true
-}
-
-func displayText(s string) string {
-	// DarwinKit's NSString bridge uses C strings; don't truncate at an embedded NUL.
-	return strings.ReplaceAll(s, "\x00", `\x00`)
+func (p *presenter) quit() {
+	p.shutdown()
+	p.app.Stop(nil)
+	// Wake AppKit even if Stop ran inside a tracking menu.
+	event := appkit.GetNSEventClass().OtherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(
+		appkit.NSEventTypeApplicationDefined, corefoundation.CGPoint{}, 0, 0, 0, nil, 0, 0, 0)
+	p.app.PostEventAtStart(event, false)
 }

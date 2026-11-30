@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/osmman/nono-approver/internal/review"
 )
 
 func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
@@ -25,7 +27,8 @@ func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
 		"future_field":{"ignored":true}
 	}`
 	called := false
-	h := Handler(func(_ context.Context, title, details string) bool {
+	h := Handler(func(_ context.Context, prompt review.Prompt) bool {
+		title, details := prompt.Title, prompt.Details
 		called = true
 		if title != "Network approval" {
 			t.Errorf("title = %q", title)
@@ -51,9 +54,13 @@ func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
 
 func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
 	t.Run("literal host without resolved addresses", func(t *testing.T) {
-		body := networkBody(`"host":"192.0.2.5","port":8443,"protocol":"tcp"`)
-		h := Handler(func(_ context.Context, _, details string) bool {
-			if !strings.Contains(details, `Destination: host "192.0.2.5", port 8443`) ||
+		body := networkBody(`"host":"192.0.2.5\u202e","port":8443,"protocol":"tcp\n"`)
+		h := Handler(func(_ context.Context, prompt review.Prompt) bool {
+			details := prompt.Details
+			if prompt.Summary != `Destination: host "192.0.2.5\u202e", port 8443, protocol "tcp\n"` {
+				t.Errorf("summary = %q", prompt.Summary)
+			}
+			if !strings.Contains(details, prompt.Summary) ||
 				strings.Contains(details, "Resolved addresses:") {
 				t.Errorf("unexpected details: %s", details)
 			}
@@ -63,7 +70,11 @@ func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
 	})
 	t.Run("command", func(t *testing.T) {
 		body := `{"backend":"review","request":{"capability_type":"command","request_id":"r","session_id":"s","reason":null,"child_pid":24,"command":"git\ncommit","args":["--message","-m\u001b[0m"],"caller":"agent","intercept_rule":"safe-git"},"unknown":1}`
-		h := Handler(func(_ context.Context, title, details string) bool {
+		h := Handler(func(_ context.Context, prompt review.Prompt) bool {
+			title, details := prompt.Title, prompt.Details
+			if prompt.Summary != `Command: "git\ncommit"` {
+				t.Errorf("summary = %q", prompt.Summary)
+			}
 			if title != "Command approval" {
 				t.Errorf("title = %q", title)
 			}
@@ -86,7 +97,7 @@ func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
 
 func TestBodyReadConsumesRequestDeadline(t *testing.T) {
 	calls := 0
-	h := Handler(func(context.Context, string, string) bool {
+	h := Handler(func(context.Context, review.Prompt) bool {
 		calls++
 		return true
 	})
@@ -131,7 +142,7 @@ func TestLongTimeoutHintIsCappedLocally(t *testing.T) {
 
 func TestMalformedAndUnsupportedRequestsFailClosed(t *testing.T) {
 	calls := 0
-	h := Handler(func(context.Context, string, string) bool {
+	h := Handler(func(context.Context, review.Prompt) bool {
 		calls++
 		return true
 	})
@@ -158,7 +169,7 @@ func TestNullConsumedFieldsAreMalformed(t *testing.T) {
 		"resolved ip":  networkBody(`"host":"example.test","port":443,"protocol":"tcp","resolved_ips":[null]`),
 	}
 	calls := 0
-	h := Handler(func(context.Context, string, string) bool {
+	h := Handler(func(context.Context, review.Prompt) bool {
 		calls++
 		return true
 	})
@@ -178,7 +189,8 @@ func TestNullConsumedFieldsAreMalformed(t *testing.T) {
 func TestPerRequestDecisionIsolation(t *testing.T) {
 	firstEntered := make(chan struct{})
 	releaseFirst := make(chan struct{})
-	h := Handler(func(_ context.Context, _, details string) bool {
+	h := Handler(func(_ context.Context, prompt review.Prompt) bool {
+		details := prompt.Details
 		if strings.Contains(details, `Command: "first"`) {
 			close(firstEntered)
 			<-releaseFirst
@@ -209,7 +221,7 @@ func TestQueueTimeoutDoesNotApproveLateReview(t *testing.T) {
 	firstCtx, cancelFirst := context.WithCancel(context.Background())
 	defer cancelFirst()
 	started := make(chan struct{})
-	h := Handler(func(ctx context.Context, _, _ string) bool {
+	h := Handler(func(ctx context.Context, _ review.Prompt) bool {
 		select {
 		case <-started:
 		default:
@@ -237,7 +249,7 @@ func TestDisconnectedRequestCancelsReviewAndCannotGrant(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{})
 	cancelled := make(chan struct{})
-	h := Handler(func(ctx context.Context, _, _ string) bool {
+	h := Handler(func(ctx context.Context, _ review.Prompt) bool {
 		close(started)
 		<-ctx.Done()
 		close(cancelled)
@@ -259,7 +271,7 @@ func TestDisconnectedRequestCancelsReviewAndCannotGrant(t *testing.T) {
 func TestQueueOverloadFailsClosed(t *testing.T) {
 	started := make(chan struct{})
 	var startedOnce sync.Once
-	h := Handler(func(ctx context.Context, _, _ string) bool {
+	h := Handler(func(ctx context.Context, _ review.Prompt) bool {
 		startedOnce.Do(func() { close(started) })
 		<-ctx.Done()
 		return true

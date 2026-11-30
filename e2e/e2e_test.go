@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmman/nono-approver/internal/review"
 	"github.com/osmman/nono-approver/internal/socket"
 	"github.com/osmman/nono-approver/internal/webhook"
 )
@@ -62,7 +63,8 @@ func start(t *testing.T, timeoutSecs int, decide func(ctx context.Context, detai
 		t.Fatal(err)
 	}
 	a := &approver{}
-	a.server = &http.Server{Handler: webhook.Handler(func(ctx context.Context, _, details string) bool {
+	a.server = &http.Server{Handler: webhook.Handler(func(ctx context.Context, prompt review.Prompt) bool {
+		details := prompt.Details
 		a.mu.Lock()
 		a.asked = append(a.asked, details)
 		a.mu.Unlock()

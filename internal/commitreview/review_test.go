@@ -153,10 +153,11 @@ func TestPreviewRecheckDetectsBranchSwitchWithSameTip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	details, recheck, err := preview(context.Background(), linked, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), payload)
+	prompt, recheck, err := preview(context.Background(), linked, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), payload)
 	if err != nil {
 		t.Fatal(err)
 	}
+	details := prompt.Details
 	if !strings.Contains(details, `Branch: "refs/heads/review-branch"`) ||
 		!strings.Contains(details, `\x20\x20subject\x20\x20`) ||
 		!strings.Contains(details, "tracked.txt") {

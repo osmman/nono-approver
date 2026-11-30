@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/osmman/nono-approver/internal/commitreview"
+	"github.com/osmman/nono-approver/internal/review"
 	"github.com/osmman/nono-approver/internal/socket"
 )
 
@@ -74,7 +75,8 @@ func newSigning(t *testing.T) *signing {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.server = &http.Server{Handler: commitreview.Handler(filepath.Join(dir, ".nono-approver"), func(_ context.Context, _, details string) bool {
+	s.server = &http.Server{Handler: commitreview.Handler(filepath.Join(dir, ".nono-approver"), func(_ context.Context, prompt review.Prompt) bool {
+		details := prompt.Details
 		s.mu.Lock()
 		s.asked = append(s.asked, details)
 		decide := s.decide

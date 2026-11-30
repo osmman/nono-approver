@@ -1,19 +1,29 @@
 # Smoke test
 
-`make e2e` automates everything here except the dialog itself. Run this manual test to check the window: buttons, Escape, Return and closing.
+`make e2e` exercises the real handlers with scripted decisions. Use this procedure to check the menu, window and Notification Center on a logged-in Mac.
+
+## Isolated UI checks
+
+Run `make test-ui` for automated keyboard and notification checks. The **Nono Approver UI Tests** app uses a separate bundle identity and synthetic requests. It opens no approval sockets and needs no nono profile.
+
+Run `make test-ui-banner` to check a real banner. Grant macOS notification permission for the test app if prompted, then click **Approval requested**. If the banner disappears, click the date and time in the menu bar and select the same notification within three minutes. The matching sample review should open.
+
+Run `make test-ui-manual` to try sample reviews from the shield menu. For stale-banner handling, enable **Use notifications**, start a sample, leave its banner alone, deny the sample through **Review request…**, then start another. The first banner should be withdrawn and any late click on it should leave the new review untouched.
+
+## Production app
 
 Requires macOS, nono 0.82 or later, and a build from `make app`. Run everything from the checkout in a terminal outside nono.
 
 ## Setup
 
-1. Start the app: `open "build/Nono Approver.app"`. A **nono** item appears in the menu bar.
+1. Start the app with `open "build/Nono Approver.app"`. The menu bar shows an outline shield and the menu reports **No pending request**.
 2. Create a test profile in the ignored `build/` directory:
 
    ```sh
    cp examples/approval-smoke.json build/approval-smoke.json
    ```
 
-   In `build/approval-smoke.json`, replace `ACCOUNT` in both `url` values with your user name; the URL must be a literal absolute path. To test with your usual agent profile, set `extends` to it. A profile that allows every host (`"allow_domain": ["*"]`) never asks about network access.
+   In `build/approval-smoke.json`, replace `ACCOUNT` in both `url` values with your user name. Keep the literal absolute socket paths and the built-in `default` base profile so this test is independent of other agent sessions.
 3. Validate it: `nono profile validate --strict build/approval-smoke.json`
 
 ## Checks
@@ -32,6 +42,8 @@ nono run --profile build/approval-smoke.json --allow-cwd -- sh -c 'git --version
 
 | Check | Pass condition |
 |---|---|
+| Pending review | The shield fills. The window opens by default, and **Review request…** brings it forward. |
+| Use notifications | Turn on **Use notifications** and grant macOS permission. With another app in front, a silent banner appears. Click it to open the pending review. When alerts are unavailable, the window opens. |
 | Allow once | The command succeeds. Running it again asks again. |
 | Deny, Escape or close window | The command fails and the app keeps running. |
 | Return key | Does not approve. |

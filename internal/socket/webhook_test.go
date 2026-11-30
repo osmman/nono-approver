@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmman/nono-approver/internal/review"
 	"github.com/osmman/nono-approver/internal/socket"
 	"github.com/osmman/nono-approver/internal/webhook"
 )
@@ -27,7 +28,7 @@ func TestSupervisorDisconnectCancelsReview(t *testing.T) {
 	}
 	started := make(chan struct{})
 	dismissed := make(chan struct{})
-	server := &http.Server{Handler: webhook.Handler(func(ctx context.Context, _, _ string) bool {
+	server := &http.Server{Handler: webhook.Handler(func(ctx context.Context, _ review.Prompt) bool {
 		close(started)
 		<-ctx.Done()
 		close(dismissed)

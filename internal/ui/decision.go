@@ -3,12 +3,15 @@ package ui
 import (
 	"context"
 	"time"
+
+	approval "github.com/osmman/nono-approver/internal/review"
 )
 
 type review struct {
-	ctx            context.Context
-	title, details string
-	result         chan bool
+	ctx    context.Context
+	prompt approval.Prompt
+	id     string
+	result chan bool
 }
 
 func (r *review) live() bool {

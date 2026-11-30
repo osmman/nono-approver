@@ -1,0 +1,187 @@
+//go:build uitest
+
+package ui
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/tmc/apple/appkit"
+	"github.com/tmc/apple/dispatch"
+	"github.com/tmc/apple/foundation"
+	un "github.com/tmc/apple/usernotifications"
+)
+
+// Use the application's own event queue. The test needs no global event tap,
+// Accessibility permission, notification authorization, or running nono session.
+func (p *presenter) selfTest() {
+	go func() {
+		if err := p.testPackagedReview(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("PASS packaged AppKit review")
+		dispatch.MainQueue().Async(p.quit)
+	}()
+}
+
+func onMain[T any](fn func() T) T {
+	var result T
+	dispatch.MainQueue().Sync(func() { result = fn() })
+	return result
+}
+
+func waitFor(check func() bool) bool {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if onMain(check) {
+			return true
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	return false
+}
+
+func (p *presenter) keysDrained() bool {
+	event := p.app.NextEventMatchingMaskUntilDateInModeDequeue(
+		appkit.NSEventMaskKeyDown|appkit.NSEventMaskKeyUp,
+		foundation.GetNSDateClass().DistantPast(), "kCFRunLoopDefaultMode", false)
+	return event.GetID() == 0
+}
+
+func (p *presenter) testPackagedReview() error {
+	settings := make(chan notificationAlertStatus, 1)
+	dispatch.MainQueue().Async(func() {
+		p.notifications.readSettings(func(status notificationAlertStatus) { settings <- status })
+	})
+	select {
+	case status := <-settings:
+		if status == notificationAlertsUnknown {
+			return fmt.Errorf("Notification Center did not return settings for the test bundle")
+		}
+		fmt.Println("PASS Notification Center settings:", status)
+	case <-time.After(3 * time.Second):
+		return fmt.Errorf("Notification Center settings timed out")
+	}
+	staleCtx, cancelStale := context.WithCancel(context.Background())
+	defer cancelStale()
+	activeCtx, cancelActive := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancelActive()
+	stale := &review{ctx: staleCtx, prompt: samples[0], id: rand.Text(), result: make(chan bool, 1)}
+	active := &review{ctx: activeCtx, prompt: samples[1], id: rand.Text(), result: make(chan bool, 1)}
+	err := onMain(func() error {
+		if id := foundation.GetBundleClass().MainBundle().BundleIdentifier(); id != "io.github.osmman.nono-approver.uitest" {
+			return fmt.Errorf("unexpected application bundle %q", id)
+		}
+		if p.item.Button().GetID() == 0 {
+			return fmt.Errorf("missing menu bar button")
+		}
+		// Use the windowless presenter state without requesting OS authorization.
+		if !p.accept(stale) {
+			return fmt.Errorf("presentation refused a live review")
+		}
+		cancelStale()
+		p.finish(stale, true)
+		if !hasDecision(stale.result, false) {
+			return fmt.Errorf("canceled request accepted a late decision")
+		}
+		if !p.accept(active) {
+			return fmt.Errorf("presentation refused the next live review")
+		}
+		if err := p.notifications.injectResponseForTest(notificationDefaultActionIdentifier(), stale.id); err != nil {
+			return err
+		}
+		return p.notifications.injectResponseForTest(un.UNNotificationDismissActionIdentifier, active.id)
+	})
+	if err != nil {
+		return err
+	}
+	err = onMain(func() error {
+		if p.current != active || p.window != nil || len(active.result) != 0 {
+			return fmt.Errorf("an expired or dismissed notification affected the next review")
+		}
+		return p.notifications.injectResponseForTest(notificationDefaultActionIdentifier(), active.id)
+	})
+	if err != nil {
+		return err
+	}
+	if !waitFor(func() bool { return p.window != nil && p.window.window.IsKeyWindow() }) {
+		return onMain(func() error {
+			if p.window == nil {
+				return fmt.Errorf("live notification did not create a window (default action %q)", notificationDefaultActionIdentifier())
+			}
+			return fmt.Errorf("live review window is visible=%t key=%t, app active=%t",
+				p.window.window.IsVisible(), p.window.window.IsKeyWindow(), p.app.IsActive())
+		})
+	}
+	fmt.Println("PASS native notification response, dismiss, expiry, session isolation")
+	for _, key := range []struct {
+		name string
+		send func(*reviewWindow) bool
+	}{{"Return", (*reviewWindow).sendReturn}, {"keypad Enter", (*reviewWindow).sendKeypadEnter}} {
+		if !onMain(func() bool { return p.window != nil && key.send(p.window) }) ||
+			!waitFor(p.keysDrained) || !onMain(func() bool { return p.current == active && len(active.result) == 0 }) {
+			return fmt.Errorf("%s failed the focused Allow once check", key.name)
+		}
+	}
+	if !onMain(func() bool { return p.window.sendEscape() }) ||
+		!waitFor(func() bool { return p.current == nil && hasDecision(active.result, false) }) {
+		return fmt.Errorf("Escape did not deny the active review")
+	}
+	fmt.Println("PASS Return and keypad Enter on Allow once, Escape denies")
+
+	// Exercise the public entry point with the real AppKit presenter.
+	onMain(func() bool {
+		p.useAlerts = false
+		p.updateMenu()
+		return true
+	})
+	for _, action := range []struct {
+		name  string
+		allow bool
+		send  func(*reviewWindow) bool
+	}{
+		{"close", false, func(w *reviewWindow) bool {
+			w.window.PerformClose(nil)
+			return true
+		}},
+		{"focused Space", true, (*reviewWindow).sendSpace},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		result := make(chan bool, 1)
+		go func() { result <- Review(ctx, samples[2]) }()
+		if !waitFor(func() bool { return p.window != nil && p.window.window.IsKeyWindow() }) ||
+			!onMain(func() bool { return p.window != nil && action.send(p.window) }) {
+			cancel()
+			return fmt.Errorf("could not exercise %s on a review window", action.name)
+		}
+		select {
+		case allow := <-result:
+			if allow != action.allow {
+				cancel()
+				return fmt.Errorf("%s returned %t, want %t", action.name, allow, action.allow)
+			}
+		case <-ctx.Done():
+			cancel()
+			return fmt.Errorf("%s never returned a decision", action.name)
+		}
+		cancel()
+		if !onMain(func() bool { return p.current == nil && p.window == nil }) {
+			return fmt.Errorf("%s did not clear the review", action.name)
+		}
+	}
+	fmt.Println("PASS close denies, deliberate Space allows once")
+	return nil
+}
+
+func hasDecision(result <-chan bool, want bool) bool {
+	select {
+	case allow := <-result:
+		return allow == want
+	default:
+		return false
+	}
+}

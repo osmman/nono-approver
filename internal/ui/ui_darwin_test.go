@@ -4,22 +4,22 @@ import (
 	"context"
 	"testing"
 
-	"github.com/progrium/darwinkit/macos/appkit"
-	"github.com/progrium/darwinkit/macos/foundation"
-	"github.com/progrium/darwinkit/objc"
+	"github.com/tmc/apple/appkit"
+	"github.com/tmc/apple/corefoundation"
+	"github.com/tmc/apple/objc"
 )
 
 func TestReturnCannotActivateAllow(t *testing.T) {
-	objc.WithAutoreleasePool(func() {
+	objc.AutoreleasePool(func() {
+		keyEvent := appkit.GetNSEventClass().KeyEventWithTypeLocationModifierFlagsTimestampWindowNumberContextCharactersCharactersIgnoringModifiersIsARepeatKeyCode
 		for _, tc := range []struct {
 			key  string
-			code int
+			code uint16
 			want bool
 		}{{"\r", 36, false}, {"\x03", 76, false}, {"\x1b", 53, false}, {" ", 49, true}} {
-			for _, kind := range []appkit.EventType{appkit.EventTypeKeyDown, appkit.EventTypeKeyUp} {
-				event := appkit.Event_KeyEventWithTypeLocationModifierFlagsTimestampWindowNumberContextCharactersCharactersIgnoringModifiersIsARepeatKeyCode(
-					kind, foundation.Point{}, 0, 0, 0, nil, tc.key, tc.key, false, tc.code)
-				if event.IsNil() {
+			for _, kind := range []appkit.NSEventType{appkit.NSEventTypeKeyDown, appkit.NSEventTypeKeyUp} {
+				event := keyEvent(kind, corefoundation.CGPoint{}, 0, 0, 0, nil, tc.key, tc.key, false, tc.code)
+				if event.ID == 0 {
 					t.Errorf("no native event for key %d", tc.code)
 					continue
 				}
@@ -34,9 +34,10 @@ func TestReturnCannotActivateAllow(t *testing.T) {
 func TestStaleCallbackCannotResolveCurrentReview(t *testing.T) {
 	current := &review{ctx: context.Background(), result: make(chan bool, 1)}
 	stale := &review{ctx: context.Background(), result: make(chan bool, 1)}
-	p := &presenter{current: current, stopped: make(chan struct{})}
+	window := &reviewWindow{}
+	p := &presenter{current: current, window: window, stopped: make(chan struct{})}
 	p.finish(stale, true)
-	if p.current != current || len(current.result) != 0 || len(stale.result) != 0 {
+	if p.current != current || p.window != window || len(current.result) != 0 || len(stale.result) != 0 {
 		t.Fatal("stale callback resolved a review")
 	}
 }
@@ -45,8 +46,16 @@ func TestCancelledReviewDoesNotPresent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	p := &presenter{stopped: make(chan struct{})}
-	p.show(&review{ctx: ctx})
-	if p.current != nil || !p.window.IsNil() {
+	p.present(&review{ctx: ctx})
+	if p.current != nil || p.window != nil {
 		t.Fatal("cancelled review opened a window")
+	}
+}
+
+func TestReviewDisplayTextPreservesBytes(t *testing.T) {
+	const input = "first line\n\x00\xff\xfe so is café �\nlast line"
+	const want = "first line\n\\x00\\xff\\xfe so is café �\nlast line"
+	if got := reviewDisplayText(input); got != want {
+		t.Fatalf("display text = %q, want %q", got, want)
 	}
 }

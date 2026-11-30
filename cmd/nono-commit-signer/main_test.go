@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/osmman/nono-approver/internal/commitreview"
+	approval "github.com/osmman/nono-approver/internal/review"
 	"github.com/osmman/nono-approver/internal/socket"
 )
 
@@ -27,7 +28,8 @@ const fixtureMessage = "Review fixture\n\nEntire body, first line.\nEntire body,
 func TestMain(m *testing.M) {
 	if os.Getenv("NONO_SIGNER_TEST_CHILD") == "1" {
 		repo, capture := os.Getenv("TEST_CWD"), os.Getenv("TEST_CAPTURE")
-		host := commitreview.Handler(filepath.Dir(capture), func(_ context.Context, _, details string) bool {
+		host := commitreview.Handler(filepath.Dir(capture), func(_ context.Context, prompt approval.Prompt) bool {
+			details := prompt.Details
 			if !strings.Contains(strings.ReplaceAll(details, "\n│ ", "\n"), fixtureMessage) || !strings.Contains(details, `"note.txt"`) ||
 				!strings.Contains(details, "+staged text\n") || strings.Contains(details, "unstaged text") {
 				fmt.Fprintf(os.Stderr, "unexpected preview: %q\n", details)

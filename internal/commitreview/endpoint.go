@@ -15,13 +15,15 @@ import (
 	"strconv"
 	"time"
 	"unicode/utf8"
+
+	"github.com/osmman/nono-approver/internal/review"
 )
 
 // Handler serves POST /commit-review for nono-commit-signer. The worktree
 // comes from the signer's working directory; it only selects where to look
 // up objects, which are verified by hash, and the branch shown in the dialog.
 // scratchDir must be private to the app (not writable by any sandbox).
-func Handler(scratchDir string, review func(context.Context, string, string) bool) http.Handler {
+func Handler(scratchDir string, decide func(context.Context, review.Prompt) bool) http.Handler {
 	// One review at a time; a second signer gets a clear refusal, not a queue.
 	busy := make(chan struct{}, 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +57,7 @@ func Handler(scratchDir string, review func(context.Context, string, string) boo
 			http.Error(w, "invalid or oversized commit payload", http.StatusBadRequest)
 			return
 		}
-		details, recheck, done, err := previewAt(ctx, root, scratchDir, body)
+		prompt, recheck, done, err := previewAt(ctx, root, scratchDir, body)
 		if err != nil {
 			// Git details stay in the host log, not in the sandboxed caller's output.
 			log.Printf("commit review refused: %.240q", err.Error())
@@ -64,8 +66,10 @@ func Handler(scratchDir string, review func(context.Context, string, string) boo
 		}
 		defer done()
 		digest := fmt.Sprintf("%x", sha256.Sum256(body))
-		details = "Requested OpenPGP key: " + strconv.QuoteToASCII(string(key)) + "\n" + details
-		if !review(ctx, "Sign this Git commit?", details) {
+		keyLabel := "Requested OpenPGP key: " + strconv.QuoteToASCII(string(key))
+		prompt.Summary += " · " + keyLabel
+		prompt.Details = keyLabel + "\n" + prompt.Details
+		if !decide(ctx, prompt) {
 			http.Error(w, "commit signing was not approved", http.StatusForbidden)
 			return
 		}
@@ -96,25 +100,25 @@ func worktree(hint, scratchDir string) (string, error) {
 
 // previewAt opens the worktree's Git directories once; all reads, including
 // the recheck after the dialog, go through these handles.
-func previewAt(ctx context.Context, root, scratchDir string, payload []byte) (details string, recheck func(context.Context) error, done func(), err error) {
+func previewAt(ctx context.Context, root, scratchDir string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, done func(), err error) {
 	gitDir, commonDir, err := gitDirs(root)
 	if err != nil {
-		return "", nil, nil, err
+		return review.Prompt{}, nil, nil, err
 	}
 	meta, err := os.OpenRoot(gitDir)
 	if err != nil {
-		return "", nil, nil, err
+		return review.Prompt{}, nil, nil, err
 	}
 	store, err := os.OpenRoot(commonDir)
 	if err != nil {
 		meta.Close()
-		return "", nil, nil, err
+		return review.Prompt{}, nil, nil, err
 	}
 	done = func() { meta.Close(); store.Close() }
-	details, recheck, err = preview(ctx, root, meta, store, scratchDir, payload)
+	prompt, recheck, err = preview(ctx, root, meta, store, scratchDir, payload)
 	if err != nil {
 		done()
-		return "", nil, nil, err
+		return review.Prompt{}, nil, nil, err
 	}
-	return details, recheck, done, nil
+	return prompt, recheck, done, nil
 }

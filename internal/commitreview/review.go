@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/osmman/nono-approver/internal/review"
 )
 
 const maxPayloadBytes = 128 << 10
@@ -25,33 +27,35 @@ type commitPayload struct {
 // preview renders what Git asked to sign. The commit message and object IDs
 // come from the payload; the file list and diff come from hash-verified objects.
 // recheck confirms the branch and tip did not move while the dialog was open.
-func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, scratchDir string, payload []byte) (details string, recheck func(context.Context) error, err error) {
+func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, scratchDir string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, err error) {
 	parsed, err := parseCommitPayload(payload)
 	if err != nil {
-		return "", nil, err
+		return review.Prompt{}, nil, err
 	}
 	state, err := readRegisteredState(worktree, gitDir, commonDir)
 	if err != nil {
-		return "", nil, err
+		return review.Prompt{}, nil, err
 	}
 	if parsed.parent != state.tip {
-		return "", nil, errors.New("commit parent is not the current branch tip (merge, amend or stale commit)")
+		return review.Prompt{}, nil, errors.New("commit parent is not the current branch tip (merge, amend or stale commit)")
 	}
 	diff, err := diffFromCommon(ctx, commonDir, scratchDir, parsed.parent, parsed.tree)
 	if err != nil {
-		return "", nil, err
+		return review.Prompt{}, nil, err
 	}
 	if !utf8.ValidString(diff) {
-		return "", nil, errors.New("diff is not valid UTF-8")
+		return review.Prompt{}, nil, errors.New("diff is not valid UTF-8")
 	}
 	diff = displayMessage(diff)
 	message := displayMessage(parsed.message)
 	if len(diff) > maxRenderedBytes || len(message) > maxRenderedBytes {
-		return "", nil, errors.New("review text exceeds the display limit")
+		return review.Prompt{}, nil, errors.New("review text exceeds the display limit")
 	}
-	details = strings.Join([]string{
+	prompt.Title = "Sign this Git commit?"
+	prompt.Summary = "Branch: " + strconv.QuoteToASCII(state.ref)
+	prompt.Details = strings.Join([]string{
 		"Worktree: " + strconv.QuoteToASCII(state.worktree),
-		"Branch: " + strconv.QuoteToASCII(state.ref),
+		prompt.Summary,
 		"Parent: " + displayOID(parsed.parent),
 		"Author: " + strconv.QuoteToASCII(parsed.author),
 		"Committer: " + strconv.QuoteToASCII(parsed.committer),
@@ -60,7 +64,7 @@ func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, s
 		"--- changes ---",
 		diff,
 	}, "\n")
-	return details, func(ctx context.Context) error {
+	return prompt, func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
