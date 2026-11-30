@@ -153,11 +153,11 @@ func TestPreviewRecheckDetectsBranchSwitchWithSameTip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompt, recheck, err := preview(context.Background(), linked, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), payload)
+	prompt, recheck, err := preview(context.Background(), linked, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), "fixture key", payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	details := prompt.Details
+	details := prompt.Details()
 	if !strings.Contains(details, `Branch: "refs/heads/review-branch"`) ||
 		!strings.Contains(details, `\x20\x20subject\x20\x20`) ||
 		!strings.Contains(details, "tracked.txt") {
@@ -209,7 +209,7 @@ func TestRefuseAmendOfInitialCommit(t *testing.T) {
 	}
 	const who = "Reviewer <r@example.org> 1700000000 +0000"
 	unsigned := []byte("tree " + tree + "\nauthor " + who + "\ncommitter " + who + "\n\namended message\n")
-	if _, grant, err := preview(context.Background(), repo, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), unsigned); err == nil || grant != nil {
+	if _, grant, err := preview(context.Background(), repo, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), "fixture key", unsigned); err == nil || grant != nil {
 		t.Fatal("accepted parentless amendment on an existing branch")
 	}
 }

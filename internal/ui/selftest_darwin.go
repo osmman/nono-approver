@@ -118,6 +118,13 @@ func (p *presenter) testPackagedReview() error {
 		})
 	}
 	fmt.Println("PASS native notification response, dismiss, expiry, session isolation")
+	if !onMain(func() bool {
+		text := appkit.NSTextViewFromID(p.window.window.InitialFirstResponder().GetID())
+		want, _ := reviewDetails(active.prompt)
+		return text.IsSelectable() && !text.IsEditable() && text.AttributedString().String() == want
+	}) {
+		return fmt.Errorf("review window did not present the complete selectable request")
+	}
 	for _, key := range []struct {
 		name string
 		send func(*reviewWindow) bool

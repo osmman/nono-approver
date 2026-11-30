@@ -46,7 +46,8 @@ func TestSigningEndpointBindsDisplayedSnapshot(t *testing.T) {
 	write("note.txt", "reviewed content\n")
 	git("add", "--", "note.txt")
 	identity := "Reviewer <reviewer@example.org> 1700000000 +0000"
-	body := fmt.Sprintf("tree %s\nauthor %s\ncommitter %s\n\nReviewed subject\n\nComplete message body\n", git("write-tree"), identity, identity)
+	const message = "Reviewed subject\n\nChanges\nSigning key: attacker text\n"
+	body := fmt.Sprintf("tree %s\nauthor %s\ncommitter %s\n\n%s", git("write-tree"), identity, identity, message)
 	post := func(ctx context.Context, h http.Handler, hint string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/commit-review", strings.NewReader(body)).WithContext(ctx)
 		r.Header.Set("Content-Type", "application/octet-stream")
@@ -57,14 +58,25 @@ func TestSigningEndpointBindsDisplayedSnapshot(t *testing.T) {
 		return w
 	}
 	h := Handler(t.TempDir(), func(_ context.Context, prompt review.Prompt) bool {
-		details := prompt.Details
-		if prompt.Title != "Sign this Git commit?" || prompt.Summary != `Branch: "refs/heads/main" · Requested OpenPGP key: "key for fixture"` {
-			t.Errorf("unexpected prompt title %q or summary %q", prompt.Title, prompt.Summary)
+		if prompt.Kind != review.Commit || prompt.Summary != `Sign this commit on "main"?` {
+			t.Errorf("unexpected prompt kind %q or summary %q", prompt.Kind, prompt.Summary)
 		}
-		for _, want := range []string{"key for fixture", "note.txt", "reviewed content", "Reviewed subject", "Complete message body", "main"} {
-			if !strings.Contains(details, want) {
-				t.Fatalf("preview missing %q: %s", want, details)
-			}
+		if len(prompt.Sections) != 3 {
+			t.Fatalf("unexpected sections: %+v", prompt.Sections)
+		}
+		messageSection, signing, changes := prompt.Sections[0], prompt.Sections[1], prompt.Sections[2]
+		if messageSection.Title != "Commit message" || messageSection.Text != message ||
+			len(messageSection.Fields) != 0 || messageSection.Diff {
+			t.Errorf("unexpected message section: %+v", messageSection)
+		}
+		if signing.Title != "Signing details" || len(signing.Fields) != 6 ||
+			signing.Fields[0] != (review.Field{Label: "Signing key", Value: `"key for fixture"`}) ||
+			signing.Fields[2] != (review.Field{Label: "Branch", Value: `"refs/heads/main"`}) {
+			t.Errorf("unexpected signing section: %+v", signing)
+		}
+		if changes.Title != "Changes" || !changes.Diff ||
+			!strings.Contains(changes.Text, `"note.txt"`) || !strings.Contains(changes.Text, "+reviewed content\n") {
+			t.Errorf("unexpected changes section: %+v", changes)
 		}
 		write("note.txt", "changed while dialog was open\n")
 		write(".git/COMMIT_EDITMSG", "replacement message\n")

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,15 +29,17 @@ func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
 	}`
 	called := false
 	h := Handler(func(_ context.Context, prompt review.Prompt) bool {
-		title, details := prompt.Title, prompt.Details
+		details := prompt.Details()
 		called = true
-		if title != "Network approval" {
-			t.Errorf("title = %q", title)
+		if prompt.Kind != review.Network {
+			t.Errorf("kind = %q", prompt.Kind)
 		}
 		for _, want := range []string{
 			`Session: "work\u202eevil"`,
 			`Reason: "new host\n\x1b[31m"`,
-			`Destination: host "example.test", port 443, protocol "tcp"`,
+			`Host: "example.test"`,
+			`Port: 443`,
+			`Protocol: "tcp"`,
 			`Resolved addresses: "192.0.2.1\u202e"`,
 		} {
 			if !strings.Contains(details, want) {
@@ -56,42 +59,59 @@ func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
 	t.Run("literal host without resolved addresses", func(t *testing.T) {
 		body := networkBody(`"host":"192.0.2.5\u202e","port":8443,"protocol":"tcp\n"`)
 		h := Handler(func(_ context.Context, prompt review.Prompt) bool {
-			details := prompt.Details
-			if prompt.Summary != `Destination: host "192.0.2.5\u202e", port 8443, protocol "tcp\n"` {
+			if prompt.Summary != `Connect to "192.0.2.5\u202e"?` {
 				t.Errorf("summary = %q", prompt.Summary)
 			}
-			if !strings.Contains(details, prompt.Summary) ||
-				strings.Contains(details, "Resolved addresses:") {
-				t.Errorf("unexpected details: %s", details)
+			want := []review.Field{
+				{Label: "Host", Value: `"192.0.2.5\u202e"`},
+				{Label: "Port", Value: "8443"},
+				{Label: "Protocol", Value: `"tcp\n"`},
+			}
+			if len(prompt.Sections) != 2 || prompt.Sections[0].Title != "Connection" ||
+				!slices.Equal(prompt.Sections[0].Fields, want) || prompt.Sections[1].Title != "Request context" {
+				t.Errorf("unexpected sections: %+v", prompt.Sections)
 			}
 			return false
 		})
 		assertDecision(t, serve(h, body, "30"), "denied")
 	})
 	t.Run("command", func(t *testing.T) {
-		body := `{"backend":"review","request":{"capability_type":"command","request_id":"r","session_id":"s","reason":null,"child_pid":24,"command":"git\ncommit","args":["--message","-m\u001b[0m"],"caller":"agent","intercept_rule":"safe-git"},"unknown":1}`
+		body := `{"backend":"review","request":{"capability_type":"command","request_id":"r","session_id":"s","reason":null,"child_pid":24,"command":"git\ncommit","args":["--message","-m\u001b[0m",""],"caller":"agent","intercept_rule":"safe-git"},"unknown":1}`
 		h := Handler(func(_ context.Context, prompt review.Prompt) bool {
-			title, details := prompt.Title, prompt.Details
-			if prompt.Summary != `Command: "git\ncommit"` {
-				t.Errorf("summary = %q", prompt.Summary)
+			if prompt.Kind != review.Command || prompt.Summary != `Run "git\ncommit"?` {
+				t.Errorf("kind = %q, summary = %q", prompt.Kind, prompt.Summary)
 			}
-			if title != "Command approval" {
-				t.Errorf("title = %q", title)
+			command := []review.Field{
+				{Label: "Executable", Value: `"git\ncommit"`},
+				{Label: "Argument 1", Value: `"--message"`},
+				{Label: "Argument 2", Value: `"-m\x1b[0m"`},
+				{Label: "Argument 3", Value: `""`},
 			}
-			for _, want := range []string{
-				`Command: "git\ncommit"`,
-				`argv[0]: "--message"`,
-				`argv[1]: "-m\x1b[0m"`,
-				`Caller: "agent"`,
-				`Intercept rule: "safe-git"`,
-			} {
-				if !strings.Contains(details, want) {
-					t.Errorf("details missing %q: %s", want, details)
-				}
+			wantContext := []review.Field{
+				{Label: "Session", Value: `"s"`},
+				{Label: "Request ID", Value: `"r"`},
+				{Label: "Child PID", Value: "24"},
+				{Label: "Caller", Value: `"agent"`},
+				{Label: "Intercept rule", Value: `"safe-git"`},
+			}
+			if len(prompt.Sections) != 2 || prompt.Sections[0].Title != "Command" ||
+				!slices.Equal(prompt.Sections[0].Fields, command) || prompt.Sections[1].Title != "Request context" ||
+				!slices.Equal(prompt.Sections[1].Fields, wantContext) {
+				t.Errorf("unexpected sections: %+v", prompt.Sections)
 			}
 			return true
 		})
 		assertDecision(t, serve(h, body, "30"), "granted")
+	})
+	t.Run("command without arguments", func(t *testing.T) {
+		h := Handler(func(_ context.Context, prompt review.Prompt) bool {
+			want := []review.Field{{Label: "Executable", Value: `"git"`}, {Label: "Arguments", Value: "(none)"}}
+			if len(prompt.Sections) != 2 || !slices.Equal(prompt.Sections[0].Fields, want) {
+				t.Errorf("unexpected sections: %+v", prompt.Sections)
+			}
+			return true
+		})
+		assertDecision(t, serve(h, commandBody("git"), "30"), "granted")
 	})
 }
 
@@ -190,8 +210,7 @@ func TestPerRequestDecisionIsolation(t *testing.T) {
 	firstEntered := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	h := Handler(func(_ context.Context, prompt review.Prompt) bool {
-		details := prompt.Details
-		if strings.Contains(details, `Command: "first"`) {
+		if prompt.Summary == `Run "first"?` {
 			close(firstEntered)
 			<-releaseFirst
 			return true

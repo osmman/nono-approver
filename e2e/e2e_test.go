@@ -64,7 +64,7 @@ func start(t *testing.T, timeoutSecs int, decide func(ctx context.Context, detai
 	}
 	a := &approver{}
 	a.server = &http.Server{Handler: webhook.Handler(func(ctx context.Context, prompt review.Prompt) bool {
-		details := prompt.Details
+		details := prompt.Details()
 		a.mu.Lock()
 		a.asked = append(a.asked, details)
 		a.mu.Unlock()
@@ -171,7 +171,7 @@ func TestNetworkAllowAndDeny(t *testing.T) {
 	if out, err := a.run(t, fetch()); err != nil {
 		t.Fatalf("allowed request failed: %v\n%s", err, out)
 	}
-	if asked := a.requests(); len(asked) == 0 || !strings.Contains(asked[0], `host "example.com", port 443`) {
+	if asked := a.requests(); len(asked) == 0 || !strings.Contains(asked[0], "Host: \"example.com\"\nPort: 443") {
 		t.Fatalf("dialog does not show the destination: %q", asked)
 	}
 

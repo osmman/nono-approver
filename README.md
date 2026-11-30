@@ -26,4 +26,4 @@ AI coding sessions: read [AGENTS.md](AGENTS.md) first.
 
 ## Scope
 
-Command approval shows the executable and its arguments. [Commit signing review](docs/commit-review.md) shows the exact commit before GPG signs it. Push review is not implemented.
+Network reviews show the host, port, protocol and resolved addresses. Command reviews list the executable and each numbered argument, including empty arguments. Commit reviews show the message, signing details and verified diff. Added and removed lines keep their `+` and `-` markers. Push review is not implemented. [Commit signing review](docs/commit-review.md)

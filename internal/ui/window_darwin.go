@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	approval "github.com/osmman/nono-approver/internal/review"
 	"github.com/tmc/apple/appkit"
 	"github.com/tmc/apple/corefoundation"
 	"github.com/tmc/apple/objc"
@@ -17,42 +18,53 @@ type reviewWindow struct {
 	result   func(bool)
 }
 
-func newReviewWindow(title, summary, details string, result func(bool)) *reviewWindow {
+func newReviewWindow(prompt approval.Prompt, result func(bool)) *reviewWindow {
 	const style = appkit.NSWindowStyleMaskTitled | appkit.NSWindowStyleMaskClosable | appkit.NSWindowStyleMaskResizable
-	frame := corefoundation.CGRect{Size: corefoundation.CGSize{Width: 680, Height: 460}}
+	size := corefoundation.CGSize{Width: 640, Height: 380}
+	symbol := "globe"
+	switch prompt.Kind {
+	case approval.Command:
+		symbol = "terminal"
+		size.Height = 450
+	case approval.Commit:
+		symbol = "signature"
+		size = corefoundation.CGSize{Width: 740, Height: 560}
+	}
 	window := appkit.NewNSWindowWithContentRectStyleMaskBackingDefer(
-		frame, style, appkit.NSBackingStoreBuffered, false,
+		corefoundation.CGRect{Size: size}, style, appkit.NSBackingStoreBuffered, false,
 	)
 	window.SetReleasedWhenClosed(false)
 	window.SetRestorable(false)
-	window.SetTitle(reviewDisplayText(title))
+	window.SetTitle(string(prompt.Kind))
 	window.SetContentMinSize(corefoundation.CGSize{Width: 440, Height: 230})
 	content := window.ContentView()
 
 	colors := appkit.GetNSColorClass()
-	summary = reviewDisplayText(summary)
+	icon := appkit.NewNSImageViewWithImage(appkit.NewNSImageWithSystemSymbolNameAccessibilityDescription(symbol, ""))
+	icon.SetSymbolConfiguration(appkit.NewNSImageSymbolConfigurationWithPointSizeWeight(24, appkit.NSFontWeights.Medium))
+	icon.SetContentTintColor(colors.ControlAccentColor())
+	icon.SetAccessibilityElement(false)
+	summary := reviewDisplayText(prompt.Summary)
 	label := appkit.NewNSTextFieldWrappingLabelWithString(summary)
-	label.SetFont(appkit.GetNSFontClass().SystemFontOfSizeWeight(14, appkit.NSFontWeights.Semibold))
+	label.SetFont(appkit.GetNSFontClass().SystemFontOfSizeWeight(19, appkit.NSFontWeights.Semibold))
 	label.SetTextColor(colors.LabelColor())
-	label.SetMaximumNumberOfLines(3)
+	label.SetMaximumNumberOfLines(2)
 	label.SetLineBreakMode(appkit.NSLineBreakByTruncatingTail)
 	label.SetToolTip(summary)
 
 	scroll := appkit.GetNSTextViewClass().ScrollableTextView()
+	scroll.SetBorderType(appkit.NSNoBorder)
 	scroll.SetHasVerticalScroller(true)
 	scroll.SetBackgroundColor(colors.TextBackgroundColor())
 	text := appkit.NSTextViewFromID(scroll.DocumentView().GetID())
 	text.SetEditable(false)
 	text.SetSelectable(true)
-	text.SetRichText(false)
 	text.SetAutomaticLinkDetectionEnabled(false)
 	text.SetAutomaticDataDetectionEnabled(false)
-	text.SetTextContainerInset(corefoundation.CGSize{Width: 8, Height: 8})
+	text.SetTextContainerInset(corefoundation.CGSize{Width: 17, Height: 14})
 	text.SetAccessibilityLabel("Review details")
-	objc.Send[struct{}](text.ID, objc.Sel("setString:"), objc.String(reviewDisplayText(details)))
-	text.SetFont(appkit.GetNSFontClass().MonospacedSystemFontOfSizeWeight(13, appkit.NSFontWeights.Regular))
-	text.SetTextColor(colors.TextColor())
 	text.SetBackgroundColor(colors.TextBackgroundColor())
+	setReviewDetails(text, prompt)
 
 	w := &reviewWindow{window: window, result: result}
 	deny := appkit.NewNSButtonWithTitleTargetAction("Deny", nil, 0)
@@ -70,21 +82,38 @@ func newReviewWindow(title, summary, details string, result func(bool)) *reviewW
 	})
 	w.allow = allow
 
-	for _, view := range []appkit.INSView{label, scroll, deny, allow} {
+	headerRule, footerRule := appkit.NewNSBox(), appkit.NewNSBox()
+	defer headerRule.Release()
+	defer footerRule.Release()
+	headerRule.SetBoxType(appkit.NSBoxSeparator)
+	footerRule.SetBoxType(appkit.NSBoxSeparator)
+	for _, view := range []appkit.INSView{icon, label, headerRule, scroll, footerRule, deny, allow} {
 		view.SetTranslatesAutoresizingMaskIntoConstraints(false)
 		content.AddSubview(view)
 	}
 	for _, constraint := range []appkit.INSLayoutConstraint{
-		label.TopAnchor().ConstraintEqualToAnchorConstant(content.TopAnchor(), 18),
-		label.LeadingAnchor().ConstraintEqualToAnchorConstant(content.LeadingAnchor(), 20),
-		label.TrailingAnchor().ConstraintEqualToAnchorConstant(content.TrailingAnchor(), -20),
-		label.HeightAnchor().ConstraintLessThanOrEqualToConstant(56),
-		scroll.TopAnchor().ConstraintEqualToAnchorConstant(label.BottomAnchor(), 10),
-		scroll.LeadingAnchor().ConstraintEqualToAnchor(label.LeadingAnchor()),
-		scroll.TrailingAnchor().ConstraintEqualToAnchor(label.TrailingAnchor()),
-		scroll.BottomAnchor().ConstraintEqualToAnchorConstant(allow.TopAnchor(), -14),
-		allow.TrailingAnchor().ConstraintEqualToAnchor(label.TrailingAnchor()),
-		allow.BottomAnchor().ConstraintEqualToAnchorConstant(content.BottomAnchor(), -16),
+		icon.LeadingAnchor().ConstraintEqualToAnchorConstant(content.LeadingAnchor(), 22),
+		icon.CenterYAnchor().ConstraintEqualToAnchor(label.CenterYAnchor()),
+		icon.WidthAnchor().ConstraintEqualToConstant(30),
+		icon.HeightAnchor().ConstraintEqualToConstant(30),
+		label.TopAnchor().ConstraintEqualToAnchorConstant(content.TopAnchor(), 14),
+		label.LeadingAnchor().ConstraintEqualToAnchorConstant(icon.TrailingAnchor(), 12),
+		label.TrailingAnchor().ConstraintEqualToAnchorConstant(content.TrailingAnchor(), -22),
+		label.HeightAnchor().ConstraintGreaterThanOrEqualToConstant(30),
+		headerRule.TopAnchor().ConstraintEqualToAnchorConstant(label.BottomAnchor(), 14),
+		headerRule.LeadingAnchor().ConstraintEqualToAnchor(content.LeadingAnchor()),
+		headerRule.TrailingAnchor().ConstraintEqualToAnchor(content.TrailingAnchor()),
+		headerRule.HeightAnchor().ConstraintEqualToConstant(1),
+		scroll.TopAnchor().ConstraintEqualToAnchor(headerRule.BottomAnchor()),
+		scroll.LeadingAnchor().ConstraintEqualToAnchor(content.LeadingAnchor()),
+		scroll.TrailingAnchor().ConstraintEqualToAnchor(content.TrailingAnchor()),
+		scroll.BottomAnchor().ConstraintEqualToAnchor(footerRule.TopAnchor()),
+		footerRule.LeadingAnchor().ConstraintEqualToAnchor(content.LeadingAnchor()),
+		footerRule.TrailingAnchor().ConstraintEqualToAnchor(content.TrailingAnchor()),
+		footerRule.HeightAnchor().ConstraintEqualToConstant(1),
+		footerRule.BottomAnchor().ConstraintEqualToAnchorConstant(allow.TopAnchor(), -12),
+		allow.TrailingAnchor().ConstraintEqualToAnchorConstant(content.TrailingAnchor(), -22),
+		allow.BottomAnchor().ConstraintEqualToAnchorConstant(content.BottomAnchor(), -12),
 		deny.TrailingAnchor().ConstraintEqualToAnchorConstant(allow.LeadingAnchor(), -8),
 		deny.CenterYAnchor().ConstraintEqualToAnchor(allow.CenterYAnchor()),
 	} {

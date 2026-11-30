@@ -27,7 +27,7 @@ type commitPayload struct {
 // preview renders what Git asked to sign. The commit message and object IDs
 // come from the payload; the file list and diff come from hash-verified objects.
 // recheck confirms the branch and tip did not move while the dialog was open.
-func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, scratchDir string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, err error) {
+func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, scratchDir, key string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, err error) {
 	parsed, err := parseCommitPayload(payload)
 	if err != nil {
 		return review.Prompt{}, nil, err
@@ -51,19 +51,22 @@ func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, s
 	if len(diff) > maxRenderedBytes || len(message) > maxRenderedBytes {
 		return review.Prompt{}, nil, errors.New("review text exceeds the display limit")
 	}
-	prompt.Title = "Sign this Git commit?"
-	prompt.Summary = "Branch: " + strconv.QuoteToASCII(state.ref)
-	prompt.Details = strings.Join([]string{
-		"Worktree: " + strconv.QuoteToASCII(state.worktree),
-		prompt.Summary,
-		"Parent: " + displayOID(parsed.parent),
-		"Author: " + strconv.QuoteToASCII(parsed.author),
-		"Committer: " + strconv.QuoteToASCII(parsed.committer),
-		"--- message ---",
-		"│ " + strings.ReplaceAll(message, "\n", "\n│ "),
-		"--- changes ---",
-		diff,
-	}, "\n")
+	prompt = review.Prompt{
+		Kind:    review.Commit,
+		Summary: "Sign this commit on " + strconv.QuoteToASCII(strings.TrimPrefix(state.ref, "refs/heads/")) + "?",
+		Sections: []review.Section{
+			{Title: "Commit message", Text: message},
+			{Title: "Signing details", Fields: []review.Field{
+				{Label: "Signing key", Value: strconv.QuoteToASCII(key)},
+				{Label: "Worktree", Value: strconv.QuoteToASCII(state.worktree)},
+				{Label: "Branch", Value: strconv.QuoteToASCII(state.ref)},
+				{Label: "Parent", Value: displayOID(parsed.parent)},
+				{Label: "Author", Value: strconv.QuoteToASCII(parsed.author)},
+				{Label: "Committer", Value: strconv.QuoteToASCII(parsed.committer)},
+			}},
+			{Title: "Changes", Text: diff, Diff: true},
+		},
+	}
 	return prompt, func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err

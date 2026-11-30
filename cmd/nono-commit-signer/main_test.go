@@ -29,8 +29,8 @@ func TestMain(m *testing.M) {
 	if os.Getenv("NONO_SIGNER_TEST_CHILD") == "1" {
 		repo, capture := os.Getenv("TEST_CWD"), os.Getenv("TEST_CAPTURE")
 		host := commitreview.Handler(filepath.Dir(capture), func(_ context.Context, prompt approval.Prompt) bool {
-			details := prompt.Details
-			if !strings.Contains(strings.ReplaceAll(details, "\n│ ", "\n"), fixtureMessage) || !strings.Contains(details, `"note.txt"`) ||
+			details := prompt.Details()
+			if !strings.Contains(details, fixtureMessage) || !strings.Contains(details, `"note.txt"`) ||
 				!strings.Contains(details, "+staged text\n") || strings.Contains(details, "unstaged text") {
 				fmt.Fprintf(os.Stderr, "unexpected preview: %q\n", details)
 				return false

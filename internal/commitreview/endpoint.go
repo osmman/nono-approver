@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -57,7 +56,7 @@ func Handler(scratchDir string, decide func(context.Context, review.Prompt) bool
 			http.Error(w, "invalid or oversized commit payload", http.StatusBadRequest)
 			return
 		}
-		prompt, recheck, done, err := previewAt(ctx, root, scratchDir, body)
+		prompt, recheck, done, err := previewAt(ctx, root, scratchDir, string(key), body)
 		if err != nil {
 			// Git details stay in the host log, not in the sandboxed caller's output.
 			log.Printf("commit review refused: %.240q", err.Error())
@@ -66,9 +65,6 @@ func Handler(scratchDir string, decide func(context.Context, review.Prompt) bool
 		}
 		defer done()
 		digest := fmt.Sprintf("%x", sha256.Sum256(body))
-		keyLabel := "Requested OpenPGP key: " + strconv.QuoteToASCII(string(key))
-		prompt.Summary += " · " + keyLabel
-		prompt.Details = keyLabel + "\n" + prompt.Details
 		if !decide(ctx, prompt) {
 			http.Error(w, "commit signing was not approved", http.StatusForbidden)
 			return
@@ -100,7 +96,7 @@ func worktree(hint, scratchDir string) (string, error) {
 
 // previewAt opens the worktree's Git directories once; all reads, including
 // the recheck after the dialog, go through these handles.
-func previewAt(ctx context.Context, root, scratchDir string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, done func(), err error) {
+func previewAt(ctx context.Context, root, scratchDir, key string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, done func(), err error) {
 	gitDir, commonDir, err := gitDirs(root)
 	if err != nil {
 		return review.Prompt{}, nil, nil, err
@@ -115,7 +111,7 @@ func previewAt(ctx context.Context, root, scratchDir string, payload []byte) (pr
 		return review.Prompt{}, nil, nil, err
 	}
 	done = func() { meta.Close(); store.Close() }
-	prompt, recheck, err = preview(ctx, root, meta, store, scratchDir, payload)
+	prompt, recheck, err = preview(ctx, root, meta, store, scratchDir, key, payload)
 	if err != nil {
 		done()
 		return review.Prompt{}, nil, nil, err

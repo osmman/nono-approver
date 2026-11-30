@@ -76,7 +76,7 @@ func newSigning(t *testing.T) *signing {
 		t.Fatal(err)
 	}
 	s.server = &http.Server{Handler: commitreview.Handler(filepath.Join(dir, ".nono-approver"), func(_ context.Context, prompt review.Prompt) bool {
-		details := prompt.Details
+		details := prompt.Details()
 		s.mu.Lock()
 		s.asked = append(s.asked, details)
 		decide := s.decide

@@ -137,7 +137,7 @@ func (p *presenter) reveal(id string) {
 	}
 	if p.window == nil {
 		p.notifications.withdraw(r.id)
-		p.window = newReviewWindow(r.prompt.Title, r.prompt.Summary, r.prompt.Details, func(allow bool) { p.finish(r, allow) })
+		p.window = newReviewWindow(r.prompt, func(allow bool) { p.finish(r, allow) })
 	}
 	p.window.show()
 	appkit.GetNSRunningApplicationClass().CurrentApplication().ActivateWithOptions(appkit.NSApplicationActivateIgnoringOtherApps)

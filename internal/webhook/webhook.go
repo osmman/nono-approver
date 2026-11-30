@@ -208,7 +208,7 @@ type commandRequest struct {
 	InterceptRule *string   `json:"intercept_rule"`
 }
 
-func (r requestCommon) details() ([]string, error) {
+func (r requestCommon) fields() ([]review.Field, error) {
 	if r.CapabilityType == nil || r.RequestID == nil || *r.RequestID == "" ||
 		r.SessionID == nil || *r.SessionID == "" || r.ChildPID == nil || *r.ChildPID < 0 ||
 		len(r.Reason) == 0 {
@@ -220,93 +220,106 @@ func (r requestCommon) details() ([]string, error) {
 			return nil, errors.New("invalid reason")
 		}
 	}
-	lines := []string{
-		"Session: " + strconv.QuoteToASCII(*r.SessionID),
-		"Request ID: " + strconv.QuoteToASCII(*r.RequestID),
-		fmt.Sprintf("Child PID: %d", *r.ChildPID),
+	fields := []review.Field{
+		{Label: "Session", Value: strconv.QuoteToASCII(*r.SessionID)},
+		{Label: "Request ID", Value: strconv.QuoteToASCII(*r.RequestID)},
+		{Label: "Child PID", Value: strconv.FormatInt(*r.ChildPID, 10)},
 	}
 	if reason != "" {
-		lines = append(lines, "Reason: "+strconv.QuoteToASCII(reason))
+		fields = append(fields, review.Field{Label: "Reason", Value: strconv.QuoteToASCII(reason)})
 	}
-	return lines, nil
+	return fields, nil
 }
 
-func renderRequest(raw json.RawMessage) (prompt review.Prompt, supported bool, err error) {
+func renderRequest(raw json.RawMessage) (review.Prompt, bool, error) {
 	var kind struct {
 		CapabilityType *string `json:"capability_type"`
 	}
-	if err = json.Unmarshal(raw, &kind); err != nil || kind.CapabilityType == nil {
+	if err := json.Unmarshal(raw, &kind); err != nil || kind.CapabilityType == nil {
 		if err == nil {
 			err = errors.New("missing capability_type")
 		}
-		return
+		return review.Prompt{}, false, err
 	}
-	var lines []string
 	switch *kind.CapabilityType {
 	case "network":
 		var req networkRequest
-		if err = json.Unmarshal(raw, &req); err != nil {
-			return
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return review.Prompt{}, false, err
 		}
-		lines, err = req.requestCommon.details()
+		contextFields, err := req.requestCommon.fields()
 		if err != nil {
-			return
+			return review.Prompt{}, false, err
 		}
 		if req.Host == nil || *req.Host == "" || req.Port == nil || *req.Port < 1 ||
 			*req.Port > 65535 || req.Protocol == nil || *req.Protocol == "" {
-			err = errors.New("invalid network request")
-			return
+			return review.Prompt{}, false, errors.New("invalid network request")
 		}
-		prompt.Summary = "Destination: host " + strconv.QuoteToASCII(*req.Host) +
-			", port " + strconv.Itoa(*req.Port) + ", protocol " + strconv.QuoteToASCII(*req.Protocol)
-		lines = append(lines, prompt.Summary)
+		host := strconv.QuoteToASCII(*req.Host)
+		fields := []review.Field{
+			{Label: "Host", Value: host},
+			{Label: "Port", Value: strconv.Itoa(*req.Port)},
+			{Label: "Protocol", Value: strconv.QuoteToASCII(*req.Protocol)},
+		}
 		if len(req.ResolvedIPs) > 0 {
 			addresses := make([]string, len(req.ResolvedIPs))
 			for i, address := range req.ResolvedIPs {
 				if address == nil {
-					err = errors.New("resolved_ips contains null")
-					return
+					return review.Prompt{}, false, errors.New("resolved_ips contains null")
 				}
 				addresses[i] = strconv.QuoteToASCII(*address)
 			}
-			lines = append(lines, "Resolved addresses: "+strings.Join(addresses, ", "))
+			fields = append(fields, review.Field{Label: "Resolved addresses", Value: strings.Join(addresses, ", ")})
 		}
-		prompt.Title, supported = "Network approval", true
+		return review.Prompt{
+			Kind:    review.Network,
+			Summary: "Connect to " + host + "?",
+			Sections: []review.Section{
+				{Title: "Connection", Fields: fields},
+				{Title: "Request context", Fields: contextFields},
+			},
+		}, true, nil
 	case "command":
 		var req commandRequest
-		if err = json.Unmarshal(raw, &req); err != nil {
-			return
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return review.Prompt{}, false, err
 		}
-		lines, err = req.requestCommon.details()
+		contextFields, err := req.requestCommon.fields()
 		if err != nil {
-			return
+			return review.Prompt{}, false, err
 		}
 		if req.Command == nil || *req.Command == "" || req.Args == nil ||
 			req.Caller == nil || req.InterceptRule == nil {
-			err = errors.New("invalid command request")
-			return
+			return review.Prompt{}, false, errors.New("invalid command request")
 		}
-		prompt.Summary = "Command: " + strconv.QuoteToASCII(*req.Command)
-		lines = append(lines, prompt.Summary)
+		executable := strconv.QuoteToASCII(*req.Command)
+		fields := []review.Field{{Label: "Executable", Value: executable}}
+		if len(req.Args) == 0 {
+			fields = append(fields, review.Field{Label: "Arguments", Value: "(none)"})
+		}
 		for i, arg := range req.Args {
 			if arg == nil {
-				err = errors.New("args contains null")
-				return
+				return review.Prompt{}, false, errors.New("args contains null")
 			}
-			lines = append(lines, fmt.Sprintf("argv[%d]: %s", i, strconv.QuoteToASCII(*arg)))
+			fields = append(fields, review.Field{Label: fmt.Sprintf("Argument %d", i+1), Value: strconv.QuoteToASCII(*arg)})
 		}
 		if *req.Caller != "" {
-			lines = append(lines, "Caller: "+strconv.QuoteToASCII(*req.Caller))
+			contextFields = append(contextFields, review.Field{Label: "Caller", Value: strconv.QuoteToASCII(*req.Caller)})
 		}
 		if *req.InterceptRule != "" {
-			lines = append(lines, "Intercept rule: "+strconv.QuoteToASCII(*req.InterceptRule))
+			contextFields = append(contextFields, review.Field{Label: "Intercept rule", Value: strconv.QuoteToASCII(*req.InterceptRule)})
 		}
-		prompt.Title, supported = "Command approval", true
+		return review.Prompt{
+			Kind:    review.Command,
+			Summary: "Run " + executable + "?",
+			Sections: []review.Section{
+				{Title: "Command", Fields: fields},
+				{Title: "Request context", Fields: contextFields},
+			},
+		}, true, nil
 	default:
 		return review.Prompt{}, false, nil
 	}
-	prompt.Details = strings.Join(lines, "\n")
-	return
 }
 
 func writeDecision(w http.ResponseWriter, decision, reason string) {
