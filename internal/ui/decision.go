@@ -11,7 +11,7 @@ type review struct {
 	ctx    context.Context
 	prompt approval.Prompt
 	id     string
-	result chan bool
+	result chan approval.Decision
 }
 
 func (r *review) live() bool {
@@ -19,18 +19,28 @@ func (r *review) live() bool {
 	return r.ctx.Err() == nil && (!hasDeadline || time.Now().Before(deadline))
 }
 
-func (r *review) approved(allow bool, stopped <-chan struct{}) bool {
-	return allow && r.live() && !closed(stopped)
+func (r *review) canDecide(stopped <-chan struct{}) bool {
+	return r.live() && !closed(stopped)
 }
 
-func (r *review) wait(stopped <-chan struct{}) bool {
+func (r *review) decision(choice approval.Decision, stopped <-chan struct{}) approval.Decision {
+	if !r.canDecide(stopped) {
+		return approval.Deny
+	}
+	if choice == approval.AllowOnce || (choice == approval.AllowForRun && r.prompt.Kind == approval.Network) {
+		return choice
+	}
+	return approval.Deny
+}
+
+func (r *review) wait(stopped <-chan struct{}) approval.Decision {
 	select {
-	case allow := <-r.result:
-		return r.approved(allow, stopped)
+	case choice := <-r.result:
+		return r.decision(choice, stopped)
 	case <-r.ctx.Done():
 	case <-stopped:
 	}
-	return false
+	return approval.Deny
 }
 
 func closed(ch <-chan struct{}) bool {

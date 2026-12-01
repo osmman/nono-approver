@@ -73,42 +73,42 @@ func (p *presenter) run(name string, extraMenuItems func(appkit.NSMenu)) {
 }
 
 // Review prompts for one live request. Call it off the AppKit thread.
-func Review(ctx context.Context, prompt approval.Prompt) bool {
+func Review(ctx context.Context, prompt approval.Prompt) approval.Decision {
 	select {
 	case reviewSlot <- struct{}{}:
 		defer func() { <-reviewSlot }()
 	case <-ctx.Done():
-		return false
+		return approval.Deny
 	case <-ui.stopped:
-		return false
+		return approval.Deny
 	}
 	select {
 	case <-ui.ready:
 	case <-ctx.Done():
-		return false
+		return approval.Deny
 	case <-ui.stopped:
-		return false
+		return approval.Deny
 	}
-	r := &review{ctx: ctx, prompt: prompt, id: rand.Text(), result: make(chan bool, 1)}
+	r := &review{ctx: ctx, prompt: prompt, id: rand.Text(), result: make(chan approval.Decision, 1)}
 	queue := dispatch.MainQueue()
 	queue.Async(func() { ui.present(r) })
-	allow := r.wait(ui.stopped)
+	choice := r.wait(ui.stopped)
 	if !r.live() && !closed(ui.stopped) {
-		queue.Async(func() { ui.finish(r, false) })
+		queue.Async(func() { ui.finish(r, approval.Deny) })
 	}
-	return allow
+	return choice
 }
 
 func (p *presenter) accept(r *review) bool {
-	if !r.approved(true, p.stopped) {
+	if !r.canDecide(p.stopped) {
 		return false
 	}
 	if p.current != nil {
 		if p.current.live() {
-			r.result <- false
+			r.result <- approval.Deny
 			return false
 		}
-		p.finish(p.current, false)
+		p.finish(p.current, approval.Deny)
 	}
 	p.current = r
 	p.updateMenu()
@@ -131,19 +131,19 @@ func (p *presenter) reveal(id string) {
 	if r == nil || r.id != id {
 		return
 	}
-	if !r.approved(true, p.stopped) {
-		p.finish(r, false)
+	if !r.canDecide(p.stopped) {
+		p.finish(r, approval.Deny)
 		return
 	}
 	if p.window == nil {
 		p.notifications.withdraw(r.id)
-		p.window = newReviewWindow(r.prompt, func(allow bool) { p.finish(r, allow) })
+		p.window = newReviewWindow(r.prompt, func(choice approval.Decision) { p.finish(r, choice) })
 	}
 	p.window.show()
 	appkit.GetNSRunningApplicationClass().CurrentApplication().ActivateWithOptions(appkit.NSApplicationActivateIgnoringOtherApps)
 }
 
-func (p *presenter) finish(r *review, allow bool) {
+func (p *presenter) finish(r *review, choice approval.Decision) {
 	if p.current != r {
 		return
 	}
@@ -154,7 +154,7 @@ func (p *presenter) finish(r *review, allow bool) {
 		p.window = nil
 	}
 	p.updateMenu()
-	r.result <- r.approved(allow, p.stopped)
+	r.result <- r.decision(choice, p.stopped)
 }
 
 func (p *presenter) shutdown() {
@@ -163,7 +163,7 @@ func (p *presenter) shutdown() {
 	}
 	close(p.stopped)
 	if p.current != nil {
-		p.finish(p.current, false)
+		p.finish(p.current, approval.Deny)
 	}
 	p.notifications.close()
 }

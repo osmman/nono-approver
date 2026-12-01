@@ -13,6 +13,7 @@ import (
 	"github.com/osmman/nono-approver/internal/commitreview"
 	"github.com/osmman/nono-approver/internal/pushgit"
 	"github.com/osmman/nono-approver/internal/pushreview"
+	"github.com/osmman/nono-approver/internal/review"
 	"github.com/osmman/nono-approver/internal/socket"
 	"github.com/osmman/nono-approver/internal/ui"
 	"github.com/osmman/nono-approver/internal/webhook"
@@ -80,9 +81,12 @@ func run() error {
 		return err
 	}
 	defer pl.Close()
+	reviewOnce := func(ctx context.Context, prompt review.Prompt) bool {
+		return ui.Review(ctx, prompt) == review.AllowOnce
+	}
 	defer serve(l, webhook.Handler(ui.Review)).Close()
-	defer serve(cl, commitreview.Handler(filepath.Dir(cl.Addr().String()), ui.Review)).Close()
-	defer serve(pl, pushreview.Handler(filepath.Dir(pl.Addr().String()), ui.Review)).Close()
+	defer serve(cl, commitreview.Handler(filepath.Dir(cl.Addr().String()), reviewOnce)).Close()
+	defer serve(pl, pushreview.Handler(filepath.Dir(pl.Addr().String()), reviewOnce)).Close()
 	ui.Run()
 	return nil
 }

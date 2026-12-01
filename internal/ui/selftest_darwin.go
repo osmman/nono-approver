@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	approval "github.com/osmman/nono-approver/internal/review"
 	"github.com/tmc/apple/appkit"
 	"github.com/tmc/apple/dispatch"
 	"github.com/tmc/apple/foundation"
@@ -70,8 +71,8 @@ func (p *presenter) testPackagedReview() error {
 	defer cancelStale()
 	activeCtx, cancelActive := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancelActive()
-	stale := &review{ctx: staleCtx, prompt: samples[0], id: rand.Text(), result: make(chan bool, 1)}
-	active := &review{ctx: activeCtx, prompt: samples[1], id: rand.Text(), result: make(chan bool, 1)}
+	stale := &review{ctx: staleCtx, prompt: samples[0], id: rand.Text(), result: make(chan approval.Decision, 1)}
+	active := &review{ctx: activeCtx, prompt: samples[1], id: rand.Text(), result: make(chan approval.Decision, 1)}
 	err := onMain(func() error {
 		if id := foundation.GetBundleClass().MainBundle().BundleIdentifier(); id != "io.github.osmman.nono-approver.uitest" {
 			return fmt.Errorf("unexpected application bundle %q", id)
@@ -84,8 +85,8 @@ func (p *presenter) testPackagedReview() error {
 			return fmt.Errorf("presentation refused a live review")
 		}
 		cancelStale()
-		p.finish(stale, true)
-		if !hasDecision(stale.result, false) {
+		p.finish(stale, approval.AllowForRun)
+		if !hasDecision(stale.result, approval.Deny) {
 			return fmt.Errorf("canceled request accepted a late decision")
 		}
 		if !p.accept(active) {
@@ -121,21 +122,15 @@ func (p *presenter) testPackagedReview() error {
 	if !onMain(func() bool {
 		text := appkit.NSTextViewFromID(p.window.window.InitialFirstResponder().GetID())
 		want, _ := reviewDetails(active.prompt)
-		return text.IsSelectable() && !text.IsEditable() && text.AttributedString().String() == want
+		return p.window.allowForRun.ID == 0 && text.IsSelectable() && !text.IsEditable() && text.AttributedString().String() == want
 	}) {
-		return fmt.Errorf("review window did not present the complete selectable request")
+		return fmt.Errorf("command review did not present the complete selectable request with only single approval")
 	}
-	for _, key := range []struct {
-		name string
-		send func(*reviewWindow) bool
-	}{{"Return", (*reviewWindow).sendReturn}, {"keypad Enter", (*reviewWindow).sendKeypadEnter}} {
-		if !onMain(func() bool { return p.window != nil && key.send(p.window) }) ||
-			!waitFor(p.keysDrained) || !onMain(func() bool { return p.current == active && len(active.result) == 0 }) {
-			return fmt.Errorf("%s failed the focused Allow once check", key.name)
-		}
+	if err := p.checkApprovalKeys(active); err != nil {
+		return err
 	}
 	if !onMain(func() bool { return p.window.sendEscape() }) ||
-		!waitFor(func() bool { return p.current == nil && hasDecision(active.result, false) }) {
+		!waitFor(func() bool { return p.current == nil && hasDecision(active.result, approval.Deny) }) {
 		return fmt.Errorf("Escape did not deny the active review")
 	}
 	fmt.Println("PASS Return and keypad Enter on Allow once, Escape denies")
@@ -149,17 +144,18 @@ func (p *presenter) testPackagedReview() error {
 	for _, action := range []struct {
 		name   string
 		sample int
-		allow  bool
+		want   approval.Decision
 		send   func(*reviewWindow) bool
 	}{
-		{"close", 2, false, func(w *reviewWindow) bool {
+		{"close", 2, approval.Deny, func(w *reviewWindow) bool {
 			w.window.PerformClose(nil)
 			return true
 		}},
-		{"focused Space", 3, true, (*reviewWindow).sendSpace},
+		{"Allow once", 3, approval.AllowOnce, func(w *reviewWindow) bool { return w.sendSpace(w.allow) }},
+		{"Allow for This Run", 0, approval.AllowForRun, func(w *reviewWindow) bool { return w.sendSpace(w.allowForRun) }},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		result := make(chan bool, 1)
+		result := make(chan approval.Decision, 1)
 		prompt := samples[action.sample]
 		go func() { result <- Review(ctx, prompt) }()
 		if !waitFor(func() bool { return p.window != nil && p.window.window.IsKeyWindow() }) ||
@@ -169,16 +165,42 @@ func (p *presenter) testPackagedReview() error {
 				}
 				text := appkit.NSTextViewFromID(p.window.window.InitialFirstResponder().GetID())
 				want, _ := reviewDetails(prompt)
-				return text.AttributedString().String() == want && action.send(p.window)
+				return text.AttributedString().String() == want &&
+					(p.window.allowForRun.ID != 0) == (prompt.Kind == approval.Network)
 			}) {
 			cancel()
 			return fmt.Errorf("could not exercise %s on a review window", action.name)
 		}
-		select {
-		case allow := <-result:
-			if allow != action.allow {
+		if prompt.Kind == approval.Network {
+			if !onMain(func() bool {
+				w := p.window
+				if w == nil {
+					return false
+				}
+				w.window.SetContentSize(w.window.ContentMinSize())
+				w.window.ContentView().LayoutSubtreeIfNeeded()
+				run := w.allowForRun.Frame()
+				return w.allowForRun.Title() == action.name &&
+					run.Size.Width+1 >= w.allowForRun.IntrinsicContentSize().Width &&
+					run.Origin.X+run.Size.Width < w.allow.Frame().Origin.X
+			}) {
 				cancel()
-				return fmt.Errorf("%s returned %t, want %t", action.name, allow, action.allow)
+				return fmt.Errorf("network approval actions do not fit at minimum window size")
+			}
+			if err := p.checkApprovalKeys(onMain(func() *review { return p.current })); err != nil {
+				cancel()
+				return err
+			}
+		}
+		if !onMain(func() bool { return p.window != nil && action.send(p.window) }) {
+			cancel()
+			return fmt.Errorf("could not activate %s on a review window", action.name)
+		}
+		select {
+		case choice := <-result:
+			if choice != action.want {
+				cancel()
+				return fmt.Errorf("%s returned decision %d, want %d", action.name, choice, action.want)
 			}
 		case <-ctx.Done():
 			cancel()
@@ -189,14 +211,35 @@ func (p *presenter) testPackagedReview() error {
 			return fmt.Errorf("%s did not clear the review", action.name)
 		}
 	}
-	fmt.Println("PASS close denies, deliberate Space allows once")
+	fmt.Println("PASS close denies, deliberate Space allows once or for this run, and run approval is network-only")
 	return nil
 }
 
-func hasDecision(result <-chan bool, want bool) bool {
+func (p *presenter) checkApprovalKeys(active *review) error {
+	for _, key := range []struct {
+		name string
+		send func(*reviewWindow, appkit.NSButton) bool
+	}{{"Return", (*reviewWindow).sendReturn}, {"keypad Enter", (*reviewWindow).sendKeypadEnter}} {
+		if !onMain(func() bool {
+			if active == nil || p.current != active || p.window == nil {
+				return false
+			}
+			button := p.window.allow
+			if active.prompt.Kind == approval.Network {
+				button = p.window.allowForRun
+			}
+			return key.send(p.window, button)
+		}) || !waitFor(p.keysDrained) || !onMain(func() bool { return p.current == active && len(active.result) == 0 }) {
+			return fmt.Errorf("%s resolved a review with an Allow button focused or could not be tested", key.name)
+		}
+	}
+	return nil
+}
+
+func hasDecision(result <-chan approval.Decision, want approval.Decision) bool {
 	select {
-	case allow := <-result:
-		return allow == want
+	case choice := <-result:
+		return choice == want
 	default:
 		return false
 	}

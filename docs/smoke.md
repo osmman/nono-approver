@@ -31,7 +31,7 @@ Requires macOS, nono 0.82 or later, and a build from `make app`. Run everything 
 Network request:
 
 ```sh
-nono run --profile build/approval-smoke.json --allow-cwd -- curl -fsSI https://example.com/
+nono run --profile build/approval-smoke.json --allow-cwd -- sh -c 'curl -fsSI https://example.com/ && curl -fsSI https://example.com/'
 ```
 
 Command request (the profile asks only about `git --version` and denies every other Git command):
@@ -45,10 +45,11 @@ nono run --profile build/approval-smoke.json --allow-cwd -- sh -c 'git --version
 | Pending review | The shield fills. The window opens by default, and **Review request…** brings it forward. |
 | Use notifications | Turn on **Use notifications** and grant macOS permission. With another app in front, a silent banner appears. Click it to open the pending review. When alerts are unavailable, the window opens. |
 | Allow once | The command succeeds. Running it again asks again. |
+| Allow for This Run | In the network check, review `example.com` on port `443` and choose **Allow for This Run**. Both connections succeed after one prompt. Start the check again and the first connection asks again. |
 | Deny, Escape or close window | The command fails and the app keeps running. |
 | Return key | Does not approve. |
 | Timeout | Leave the dialog for 30 seconds: the command fails, and a late click does nothing. |
-| Quit app | A pending request fails. With the app stopped, requests fail instead of falling back to the terminal. |
+| Quit app | A pending request fails. New requests that need a decision fail while the app is stopped. Previously granted host and port pairs remain available in the same run until its proxy exits. |
 | Two sessions | Start a request in each of two `nono run` sessions; each gets only its own decision. |
 
 Apple Git may warn that it cannot write its `xcrun` cache. That is harmless if the version prints.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	approval "github.com/osmman/nono-approver/internal/review"
 	"github.com/tmc/apple/appkit"
 	"github.com/tmc/apple/corefoundation"
 	"github.com/tmc/apple/objc"
@@ -32,11 +33,11 @@ func TestReturnCannotActivateAllow(t *testing.T) {
 }
 
 func TestStaleCallbackCannotResolveCurrentReview(t *testing.T) {
-	current := &review{ctx: context.Background(), result: make(chan bool, 1)}
-	stale := &review{ctx: context.Background(), result: make(chan bool, 1)}
+	current := &review{ctx: context.Background(), result: make(chan approval.Decision, 1)}
+	stale := &review{ctx: context.Background(), result: make(chan approval.Decision, 1)}
 	window := &reviewWindow{}
 	p := &presenter{current: current, window: window, stopped: make(chan struct{})}
-	p.finish(stale, true)
+	p.finish(stale, approval.AllowForRun)
 	if p.current != current || p.window != window || len(current.result) != 0 || len(stale.result) != 0 {
 		t.Fatal("stale callback resolved a review")
 	}

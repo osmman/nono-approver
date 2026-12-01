@@ -11,6 +11,16 @@ const (
 	Push    Kind = "Git push review"
 )
 
+// Decision is the operator's answer to one prompt. Only network reviews
+// support AllowForRun, which the requesting nono proxy scopes to its host and port.
+type Decision uint8
+
+const (
+	Deny Decision = iota
+	AllowOnce
+	AllowForRun
+)
+
 // Prompt holds the validated display content for one approval request.
 type Prompt struct {
 	Kind     Kind

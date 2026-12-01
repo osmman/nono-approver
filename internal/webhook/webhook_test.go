@@ -28,7 +28,7 @@ func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
 		"future_field":{"ignored":true}
 	}`
 	called := false
-	h := Handler(func(_ context.Context, prompt review.Prompt) bool {
+	h := Handler(func(_ context.Context, prompt review.Prompt) review.Decision {
 		details := prompt.Details()
 		called = true
 		if prompt.Kind != review.Network {
@@ -46,7 +46,7 @@ func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
 				t.Errorf("details missing %q: %s", want, details)
 			}
 		}
-		return true
+		return review.AllowOnce
 	})
 	rec := serve(h, body, "30")
 	if !called {
@@ -55,11 +55,30 @@ func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
 	assertDecision(t, rec, "granted")
 }
 
+func TestRunGrantIsExclusiveToNetworkReviews(t *testing.T) {
+	network := networkBody(`"host":"example.test","port":443,"protocol":"tcp"`)
+	for _, tc := range []struct {
+		name     string
+		body     string
+		decision review.Decision
+		want     string
+	}{
+		{"network", network, review.AllowForRun, "allow_session"},
+		{"command", commandBody("git"), review.AllowForRun, "denied"},
+		{"unknown decision", network, review.Decision(255), "denied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := Handler(func(context.Context, review.Prompt) review.Decision { return tc.decision })
+			assertDecision(t, serve(h, tc.body, "30"), tc.want)
+		})
+	}
+}
+
 func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
 	t.Run("literal host without resolved addresses", func(t *testing.T) {
 		body := networkBody(`"host":"192.0.2.5\u202e","port":8443,"protocol":"tcp\n"`)
-		h := Handler(func(_ context.Context, prompt review.Prompt) bool {
-			if prompt.Summary != `Connect to "192.0.2.5\u202e"?` {
+		h := Handler(func(_ context.Context, prompt review.Prompt) review.Decision {
+			if prompt.Summary != `Connect to "192.0.2.5\u202e" on port 8443?` {
 				t.Errorf("summary = %q", prompt.Summary)
 			}
 			want := []review.Field{
@@ -71,13 +90,13 @@ func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
 				!slices.Equal(prompt.Sections[0].Fields, want) || prompt.Sections[1].Title != "Request context" {
 				t.Errorf("unexpected sections: %+v", prompt.Sections)
 			}
-			return false
+			return review.Deny
 		})
 		assertDecision(t, serve(h, body, "30"), "denied")
 	})
 	t.Run("command", func(t *testing.T) {
 		body := `{"backend":"review","request":{"capability_type":"command","request_id":"r","session_id":"s","reason":null,"child_pid":24,"command":"git\ncommit","args":["--message","-m\u001b[0m",""],"caller":"agent","intercept_rule":"safe-git"},"unknown":1}`
-		h := Handler(func(_ context.Context, prompt review.Prompt) bool {
+		h := Handler(func(_ context.Context, prompt review.Prompt) review.Decision {
 			if prompt.Kind != review.Command || prompt.Summary != `Run "git\ncommit"?` {
 				t.Errorf("kind = %q, summary = %q", prompt.Kind, prompt.Summary)
 			}
@@ -99,17 +118,17 @@ func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
 				!slices.Equal(prompt.Sections[1].Fields, wantContext) {
 				t.Errorf("unexpected sections: %+v", prompt.Sections)
 			}
-			return true
+			return review.AllowOnce
 		})
 		assertDecision(t, serve(h, body, "30"), "granted")
 	})
 	t.Run("command without arguments", func(t *testing.T) {
-		h := Handler(func(_ context.Context, prompt review.Prompt) bool {
+		h := Handler(func(_ context.Context, prompt review.Prompt) review.Decision {
 			want := []review.Field{{Label: "Executable", Value: `"git"`}, {Label: "Arguments", Value: "(none)"}}
 			if len(prompt.Sections) != 2 || !slices.Equal(prompt.Sections[0].Fields, want) {
 				t.Errorf("unexpected sections: %+v", prompt.Sections)
 			}
-			return true
+			return review.AllowOnce
 		})
 		assertDecision(t, serve(h, commandBody("git"), "30"), "granted")
 	})
@@ -117,9 +136,9 @@ func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
 
 func TestBodyReadConsumesRequestDeadline(t *testing.T) {
 	calls := 0
-	h := Handler(func(context.Context, review.Prompt) bool {
+	h := Handler(func(context.Context, review.Prompt) review.Decision {
 		calls++
-		return true
+		return review.AllowOnce
 	})
 	release := make(chan struct{})
 	started := make(chan struct{})
@@ -162,9 +181,9 @@ func TestLongTimeoutHintIsCappedLocally(t *testing.T) {
 
 func TestMalformedAndUnsupportedRequestsFailClosed(t *testing.T) {
 	calls := 0
-	h := Handler(func(context.Context, review.Prompt) bool {
+	h := Handler(func(context.Context, review.Prompt) review.Decision {
 		calls++
-		return true
+		return review.AllowOnce
 	})
 	bad := serve(h, `{"backend":"review","request":`, "30")
 	if bad.Code < 400 || bad.Code >= 500 {
@@ -189,9 +208,9 @@ func TestNullConsumedFieldsAreMalformed(t *testing.T) {
 		"resolved ip":  networkBody(`"host":"example.test","port":443,"protocol":"tcp","resolved_ips":[null]`),
 	}
 	calls := 0
-	h := Handler(func(context.Context, review.Prompt) bool {
+	h := Handler(func(context.Context, review.Prompt) review.Decision {
 		calls++
-		return true
+		return review.AllowOnce
 	})
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -209,13 +228,13 @@ func TestNullConsumedFieldsAreMalformed(t *testing.T) {
 func TestPerRequestDecisionIsolation(t *testing.T) {
 	firstEntered := make(chan struct{})
 	releaseFirst := make(chan struct{})
-	h := Handler(func(_ context.Context, prompt review.Prompt) bool {
+	h := Handler(func(_ context.Context, prompt review.Prompt) review.Decision {
 		if prompt.Summary == `Run "first"?` {
 			close(firstEntered)
 			<-releaseFirst
-			return true
+			return review.AllowOnce
 		}
-		return false
+		return review.Deny
 	}).(*handler)
 	firstDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
@@ -240,14 +259,14 @@ func TestQueueTimeoutDoesNotApproveLateReview(t *testing.T) {
 	firstCtx, cancelFirst := context.WithCancel(context.Background())
 	defer cancelFirst()
 	started := make(chan struct{})
-	h := Handler(func(ctx context.Context, _ review.Prompt) bool {
+	h := Handler(func(ctx context.Context, _ review.Prompt) review.Decision {
 		select {
 		case <-started:
 		default:
 			close(started)
 		}
 		<-ctx.Done()
-		return true // A late approval must be discarded.
+		return review.AllowOnce // A late approval must be discarded.
 	})
 
 	firstDone := make(chan *httptest.ResponseRecorder, 1)
@@ -268,32 +287,41 @@ func TestDisconnectedRequestCancelsReviewAndCannotGrant(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{})
 	cancelled := make(chan struct{})
-	h := Handler(func(ctx context.Context, _ review.Prompt) bool {
+	h := Handler(func(ctx context.Context, _ review.Prompt) review.Decision {
 		close(started)
 		<-ctx.Done()
 		close(cancelled)
-		return true
+		return review.AllowForRun
 	})
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		done <- serveContext(h, ctx, commandBody("disconnect"), "30")
+		done <- serveContext(h, ctx, networkBody(`"host":"example.test","port":443,"protocol":"tcp"`), "30")
 	}()
 	<-started
 	cancel()
 	<-cancelled
 	rec := <-done
-	if strings.Contains(rec.Body.String(), `"decision":"granted"`) {
-		t.Fatal("disconnected request received a grant")
+	if rec.Body.Len() != 0 {
+		t.Fatalf("disconnected request received a response: %s", rec.Body)
 	}
+}
+
+func TestLateNetworkRunGrantTimesOut(t *testing.T) {
+	h := Handler(func(ctx context.Context, _ review.Prompt) review.Decision {
+		<-ctx.Done()
+		return review.AllowForRun
+	})
+	body := networkBody(`"host":"example.test","port":443,"protocol":"tcp"`)
+	assertDecision(t, serve(h, body, "1"), "timeout")
 }
 
 func TestQueueOverloadFailsClosed(t *testing.T) {
 	started := make(chan struct{})
 	var startedOnce sync.Once
-	h := Handler(func(ctx context.Context, _ review.Prompt) bool {
+	h := Handler(func(ctx context.Context, _ review.Prompt) review.Decision {
 		startedOnce.Do(func() { close(started) })
 		<-ctx.Done()
-		return true
+		return review.AllowOnce
 	}).(*handler)
 	firstCtx, cancelFirst := context.WithCancel(context.Background())
 	firstDone := make(chan *httptest.ResponseRecorder, 1)

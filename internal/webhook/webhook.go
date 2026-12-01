@@ -27,14 +27,14 @@ const (
 // Handler implements the unsigned nono approval webhook v1 endpoint.
 // review must honor ctx cancellation; a decision returned after the deadline
 // is discarded.
-func Handler(decide func(context.Context, review.Prompt) bool) http.Handler {
+func Handler(decide func(context.Context, review.Prompt) review.Decision) http.Handler {
 	h := &handler{review: decide, queue: make(chan *pendingReview, queueCapacity)}
 	go h.run()
 	return h
 }
 
 type handler struct {
-	review func(context.Context, review.Prompt) bool
+	review func(context.Context, review.Prompt) review.Decision
 	queue  chan *pendingReview
 }
 
@@ -42,7 +42,7 @@ type pendingReview struct {
 	ctx      context.Context
 	deadline time.Time
 	prompt   review.Prompt
-	result   chan bool
+	result   chan review.Decision
 }
 
 func (h *handler) run() {
@@ -50,11 +50,14 @@ func (h *handler) run() {
 		if req.ctx.Err() != nil || !time.Now().Before(req.deadline) {
 			continue
 		}
-		approved := h.review != nil && h.review(req.ctx, req.prompt)
-		if req.ctx.Err() != nil || !time.Now().Before(req.deadline) {
-			approved = false
+		decision := review.Deny
+		if h.review != nil {
+			decision = h.review(req.ctx, req.prompt)
 		}
-		req.result <- approved
+		if req.ctx.Err() != nil || !time.Now().Before(req.deadline) {
+			decision = review.Deny
+		}
+		req.result <- decision
 	}
 }
 
@@ -107,7 +110,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx:      ctx,
 		deadline: deadline,
 		prompt:   prompt,
-		result:   make(chan bool, 1),
+		result:   make(chan review.Decision, 1),
 	}
 	if expired(deadline) {
 		writeTimeout(w, r)
@@ -121,7 +124,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	select {
-	case approved := <-job.result:
+	case decision := <-job.result:
 		if r.Context().Err() != nil {
 			return
 		}
@@ -129,9 +132,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeTimeout(w, r)
 			return
 		}
-		if approved {
+		switch {
+		case decision == review.AllowOnce:
 			writeDecision(w, "granted", "")
-		} else {
+		case decision == review.AllowForRun && prompt.Kind == review.Network:
+			writeDecision(w, "allow_session", "")
+		default:
 			writeDecision(w, "denied", "")
 		}
 	case <-ctx.Done():
@@ -256,9 +262,10 @@ func renderRequest(raw json.RawMessage) (review.Prompt, bool, error) {
 			return review.Prompt{}, false, errors.New("invalid network request")
 		}
 		host := strconv.QuoteToASCII(*req.Host)
+		port := strconv.Itoa(*req.Port)
 		fields := []review.Field{
 			{Label: "Host", Value: host},
-			{Label: "Port", Value: strconv.Itoa(*req.Port)},
+			{Label: "Port", Value: port},
 			{Label: "Protocol", Value: strconv.QuoteToASCII(*req.Protocol)},
 		}
 		if len(req.ResolvedIPs) > 0 {
@@ -273,7 +280,7 @@ func renderRequest(raw json.RawMessage) (review.Prompt, bool, error) {
 		}
 		return review.Prompt{
 			Kind:    review.Network,
-			Summary: "Connect to " + host + "?",
+			Summary: "Connect to " + host + " on port " + port + "?",
 			Sections: []review.Section{
 				{Title: "Connection", Fields: fields},
 				{Title: "Request context", Fields: contextFields},

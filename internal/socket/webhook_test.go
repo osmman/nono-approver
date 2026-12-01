@@ -28,11 +28,11 @@ func TestSupervisorDisconnectCancelsReview(t *testing.T) {
 	}
 	started := make(chan struct{})
 	dismissed := make(chan struct{})
-	server := &http.Server{Handler: webhook.Handler(func(ctx context.Context, _ review.Prompt) bool {
+	server := &http.Server{Handler: webhook.Handler(func(ctx context.Context, _ review.Prompt) review.Decision {
 		close(started)
 		<-ctx.Done()
 		close(dismissed)
-		return false
+		return review.Deny
 	})}
 	defer server.Close()
 	go server.Serve(l)

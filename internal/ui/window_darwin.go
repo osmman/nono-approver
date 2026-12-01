@@ -12,13 +12,14 @@ import (
 
 // The window, its delegate, and its decision callback belong to the AppKit thread.
 type reviewWindow struct {
-	window   appkit.NSWindow
-	delegate appkit.NSWindowDelegateObject
-	allow    appkit.NSButton
-	result   func(bool)
+	window      appkit.NSWindow
+	delegate    appkit.NSWindowDelegateObject
+	allow       appkit.NSButton
+	allowForRun appkit.NSButton
+	result      func(approval.Decision)
 }
 
-func newReviewWindow(prompt approval.Prompt, result func(bool)) *reviewWindow {
+func newReviewWindow(prompt approval.Prompt, result func(approval.Decision)) *reviewWindow {
 	const style = appkit.NSWindowStyleMaskTitled | appkit.NSWindowStyleMaskClosable | appkit.NSWindowStyleMaskResizable
 	size := corefoundation.CGSize{Width: 640, Height: 380}
 	symbol := "globe"
@@ -73,16 +74,9 @@ func newReviewWindow(prompt approval.Prompt, result func(bool)) *reviewWindow {
 	deny := appkit.NewNSButtonWithTitleTargetAction("Deny", nil, 0)
 	deny.SetKeyEquivalent("\x1b")
 	deny.SetKeyEquivalentModifierMask(0)
-	deny.SetActionHandler(func() { w.finish(false) })
+	deny.SetActionHandler(func() { w.finish(approval.Deny) })
 
-	allow := appkit.NewNSButtonWithTitleTargetAction("Allow once", nil, 0)
-	allow.SetKeyEquivalent("")
-	allow.SetActionHandler(func() {
-		current := appkit.GetNSApplicationClass().SharedApplication().CurrentEvent()
-		if permitsButtonActivation(appkit.NSEventFromID(current.GetID())) {
-			w.finish(true)
-		}
-	})
+	allow := w.newAllowButton("Allow once", approval.AllowOnce)
 	w.allow = allow
 
 	headerRule, footerRule := appkit.NewNSBox(), appkit.NewNSBox()
@@ -123,14 +117,26 @@ func newReviewWindow(prompt approval.Prompt, result func(bool)) *reviewWindow {
 		constraint.SetActive(true)
 	}
 
-	window.SetDefaultButtonCell(nil)
 	text.SetNextKeyView(deny)
 	deny.SetNextKeyView(allow)
 	allow.SetNextKeyView(text)
+	if prompt.Kind == approval.Network {
+		run := w.newAllowButton("Allow for This Run", approval.AllowForRun)
+		run.SetToolTip("Allow connections to this host and port until the current nono run ends.")
+		run.SetTranslatesAutoresizingMaskIntoConstraints(false)
+		content.AddSubview(run)
+		run.LeadingAnchor().ConstraintEqualToAnchorConstant(content.LeadingAnchor(), 22).SetActive(true)
+		run.TrailingAnchor().ConstraintLessThanOrEqualToAnchorConstant(deny.LeadingAnchor(), -8).SetActive(true)
+		run.CenterYAnchor().ConstraintEqualToAnchor(allow.CenterYAnchor()).SetActive(true)
+		allow.SetNextKeyView(run)
+		run.SetNextKeyView(text)
+		w.allowForRun = run
+	}
+	window.SetDefaultButtonCell(nil)
 	window.SetInitialFirstResponder(text)
 	w.delegate = appkit.NewNSWindowDelegate(appkit.NSWindowDelegateConfig{
 		ShouldClose: func(appkit.NSWindow) bool {
-			w.finish(false)
+			w.finish(approval.Deny)
 			return false
 		},
 	})
@@ -138,16 +144,28 @@ func newReviewWindow(prompt approval.Prompt, result func(bool)) *reviewWindow {
 	return w
 }
 
+func (w *reviewWindow) newAllowButton(title string, choice approval.Decision) appkit.NSButton {
+	button := appkit.NewNSButtonWithTitleTargetAction(title, nil, 0)
+	button.SetKeyEquivalent("")
+	button.SetActionHandler(func() {
+		current := appkit.GetNSApplicationClass().SharedApplication().CurrentEvent()
+		if permitsButtonActivation(appkit.NSEventFromID(current.GetID())) {
+			w.finish(choice)
+		}
+	})
+	return button
+}
+
 func (w *reviewWindow) show() {
 	w.window.Center()
 	w.window.MakeKeyAndOrderFront(nil)
 }
 
-func (w *reviewWindow) finish(allow bool) {
+func (w *reviewWindow) finish(choice approval.Decision) {
 	result := w.result
 	w.close()
 	if result != nil {
-		result(allow)
+		result(choice)
 	}
 }
 

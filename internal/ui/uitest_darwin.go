@@ -17,7 +17,7 @@ const uiTestAppName = "Nono Approver UI Tests"
 
 var samples = []approval.Prompt{
 	{
-		Kind: approval.Network, Summary: `Connect to "packages.example.com"?`,
+		Kind: approval.Network, Summary: `Connect to "packages.example.com" on port 443?`,
 		Sections: []approval.Section{
 			{Title: "Connection", Fields: []approval.Field{
 				{Label: "Host", Value: `"packages.example.com"`},

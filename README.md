@@ -2,6 +2,8 @@
 
 A macOS menu-bar app for [nono's approval webhook](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md). Network and command requests appear in a native window. **Allow once** answers only the waiting request. **Deny**, Escape or closing the window refuses it.
 
+For repeated network connections, **Allow for This Run** lets every process in that `nono run` connect to the displayed host and port. nono remembers the grant until its proxy session ends, even if you quit Nono Approver. A separate run asks independently. Commands, commit signing and pushes always require an individual approval when reviewed.
+
 ## Build and run
 
 Requires Go 1.25+ and the Xcode Command Line Tools. Build outside nono, from a checkout your agents cannot modify.

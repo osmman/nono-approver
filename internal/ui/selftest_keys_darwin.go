@@ -11,21 +11,21 @@ func (w *reviewWindow) sendEscape() bool {
 	return w.postKey("\x1b", 53, 0)
 }
 
-func (w *reviewWindow) sendReturn() bool {
-	return w.focusAllow() && w.postKey("\r", 36, 0)
+func (w *reviewWindow) sendReturn(button appkit.NSButton) bool {
+	return w.focus(button) && w.postKey("\r", 36, 0)
 }
 
-func (w *reviewWindow) sendKeypadEnter() bool {
-	return w.focusAllow() && w.postKey("\x03", 76, appkit.NSEventModifierFlagNumericPad)
+func (w *reviewWindow) sendKeypadEnter(button appkit.NSButton) bool {
+	return w.focus(button) && w.postKey("\x03", 76, appkit.NSEventModifierFlagNumericPad)
 }
 
-func (w *reviewWindow) sendSpace() bool {
-	return w.focusAllow() && w.postKey(" ", 49, 0)
+func (w *reviewWindow) sendSpace(button appkit.NSButton) bool {
+	return w.focus(button) && w.postKey(" ", 49, 0)
 }
 
-func (w *reviewWindow) focusAllow() bool {
-	return w.window.ID != 0 && w.window.MakeFirstResponder(w.allow) &&
-		w.window.FirstResponder().GetID() == w.allow.ID
+func (w *reviewWindow) focus(button appkit.NSButton) bool {
+	return w.window.ID != 0 && button.ID != 0 && w.window.MakeFirstResponder(button) &&
+		w.window.FirstResponder().GetID() == button.ID
 }
 
 // The packaged self-test feeds only this process's native event queue.
