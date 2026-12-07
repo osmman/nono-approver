@@ -4,6 +4,8 @@ A macOS menu-bar app for [nono's approval webhook](https://github.com/nolabs-ai/
 
 For repeated network connections, **Allow for This Run** lets every process in that `nono run` connect to the displayed host and port. nono remembers the grant until its proxy session ends, even if you quit Nono Approver. A separate run asks independently. Commands, commit signing and pushes always require an individual approval when reviewed.
 
+GitHub releases bundle the app and its Git signing helper for Apple Silicon and Intel. Verify the ZIP with its Sigstore attestation before opening the ad hoc-signed app. The companion nono pack routes network approvals to the current user's app. [GitHub releases](https://github.com/osmman/nono-approver/releases) · [Installation, verification and pack setup](docs/distribution.md)
+
 ## Build and run
 
 Requires Go 1.25+ and the Xcode Command Line Tools. Build outside nono, from a checkout your agents cannot modify.

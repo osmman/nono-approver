@@ -2,16 +2,24 @@ APP_BUNDLE := build/Nono Approver.app
 APP := $(APP_BUNDLE)/Contents
 UI_TEST_APP := build/Nono Approver UI Tests.app
 UI_TEST_BIN := $(UI_TEST_APP)/Contents/MacOS/nono-ui-test
+PACK_DIR ?= ../nono-packs/nono-approver
 
-.PHONY: app test e2e test-push ui-test-app test-ui test-ui-manual test-ui-banner
-app:
+export VERSION BUILD_NUMBER
+
+.PHONY: app app-bundle dist dist-check test e2e test-push test-pack ui-test-app test-ui test-ui-manual test-ui-banner
+app: app-bundle
+	codesign --force --sign - "$(APP)/MacOS/nono-commit-signer"
+	codesign --force --sign - "$(APP_BUNDLE)"
+
+app-bundle:
 	mkdir -p "$(APP)/MacOS" "$(APP)/Resources/push-transport/refs" "$(APP)/Resources/push-transport/objects"
 	printf 'ref: refs/heads/unused\n' > "$(APP)/Resources/push-transport/HEAD"
 	go build -trimpath -o "$(APP)/MacOS/nono-approver" .
 	go build -trimpath -o "$(APP)/MacOS/nono-commit-signer" ./cmd/nono-commit-signer
-	codesign --force --sign - "$(APP)/MacOS/nono-commit-signer"
 	cp Info.plist "$(APP)/Info.plist"
-	codesign --force --sign - "$(APP_BUNDLE)"
+
+dist dist-check:
+	@/bin/sh scripts/dist.sh $@ "$(MAKE)"
 
 ui-test-app:
 	mkdir -p "$(UI_TEST_APP)/Contents/MacOS"
@@ -42,3 +50,7 @@ e2e:
 
 test-push:
 	go test -tags e2e -count=1 -timeout 5m -v ./e2e -run '^TestPushReview'
+
+test-pack:
+	nono --version
+	NONO_APPROVER_PACK_DIR="$(abspath $(PACK_DIR))" go test -tags e2e -count=1 -timeout 3m -v ./e2e -run '^TestDistribution|^TestSandboxCannotConnect'

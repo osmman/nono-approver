@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guide for AI coding sessions working on this repository. Read it before changing anything. User-facing docs include the [README](README.md), [smoke checks](docs/smoke.md), [commit signing review](docs/commit-review.md) and [push review](docs/push-review.md).
+Guide for AI coding sessions working on this repository. Read it before changing anything. User-facing docs include the [README](README.md), [smoke checks](docs/smoke.md), [commit signing review](docs/commit-review.md), [push review](docs/push-review.md) and [distribution](docs/distribution.md).
 
 ## Purpose
 
@@ -73,5 +73,5 @@ Sandbox gotchas: new Go modules must be downloaded on the host first (the sandbo
 Network and command approval, commit signing and single-branch fast-forward push review are implemented. Use `make test-push` to check the push flow with isolated profiles and a disposable bare repository.
 
 Next, in order:
-1. **Distribution.** Prepare the signed, notarized `.app` and a public nono pack (`osmman/nono-approver`) that composes with `--extends`. Investigate whether `nono pull` can deliver the app. Verify per-account socket expansion in webhook URLs on two accounts.
+1. **Distribution.** The tag workflow builds the ad hoc-signed universal app and publishes its Sigstore-signed provenance. The first GitHub release still needs live verification. The pack lives in `osmman/nono-packs` and has its own publication and signed registry pull checks. Run `make dist-check` for the app and `make test-pack` for the pack.
 2. **GPG.** After distribution, consider whether pinentry is still needed as a second human check. Preserve global GPG settings.
