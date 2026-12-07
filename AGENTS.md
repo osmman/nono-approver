@@ -26,7 +26,7 @@ Hard requirements from the owner:
 | `internal/pushgit` | Resolves an ordinary `git push` and sends the approved commit ID with a lease on the expected destination tip. |
 | `e2e/uitest/` | With the `uitest` build tag, a separate test app exercises the production review window and notification callbacks with synthetic requests. |
 | `e2e/` | Build tag `e2e`: real nono CLI, Git and GPG against the real handlers; only the dialog is scripted. |
-| `examples/approval-smoke.json` | Minimal nono profile (extends built-in `default`) that routes approvals to the app. |
+| `examples/` | nono profiles extending built-in `default`: `approval-smoke.json` routes approvals to the app; `commit-review.json` and `push-review.json` mediate Git commit and push through command sandboxes holding connect-only socket credentials. |
 
 The login account's home contains the app's private directory. It holds `approval.sock` for nono, `commit.sock` for signing and `push.sock` for push review. Clients look up the account home from the OS.
 
@@ -42,7 +42,7 @@ The login account's home contains the app's private directory. It holds `approva
 
 ## Known limits (do not claim more)
 
-- Both example profiles explicitly deny the agent session access to `~/.nono-approver`. The host supervisor calls the approval webhook outside that sandbox. The mediated push command receives a connect-only credential for its own socket. Same-user processes outside nono are outside this boundary.
+- All example profiles explicitly deny the agent session access to `~/.nono-approver`. The host supervisor calls the approval webhook outside that sandbox. The mediated commit and push commands each receive a connect-only credential for their own socket. The commit mediation is a passthrough intercept that runs the real Git; review still happens at signing time, inside the signer. Same-user processes outside nono are outside this boundary.
 - The signer is opt-in. Anything that can choose another signing program or reach the GPG agent directly can sign without review. Keep per-signature pinentry.
 - GPG runs with the caller's environment, which decides the GPG home and agent: it can change who signs or block signing, never what is signed.
 - Commit review refuses merges, amends, detached HEAD, SHA-256 repositories, binary/symlink/submodule changes and oversized commits instead of showing a partial review.
@@ -63,6 +63,7 @@ The login account's home contains the app's private directory. It holds `approva
 |---|---|---|
 | Inside a nono session | `go test -race -skip TestSupervisorDisconnectCancelsReview ./...` | That test needs a Unix-socket connect, which the sandbox blocks. `go vet -tags e2e ./e2e` compiles the e2e suite; the tests themselves skip inside nono. |
 | Host terminal | `make test && make e2e` | e2e needs nono, `gpg` in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`, and internet. |
+| Host terminal, focused | `make test-push` / `make test-commit` | Real nono mediating one review flow each against isolated profiles; `test-commit` also needs gpg. |
 | Packaged UI tests | `make test-ui` | Checks the menu, keyboard and notification callbacks. `make test-ui-banner` checks a real Notification Center click in a logged-in macOS session. |
 | Manual | [docs/smoke.md](docs/smoke.md) | Only the window itself: buttons, Escape, Return, closing. |
 
@@ -70,8 +71,8 @@ Sandbox gotchas: new Go modules must be downloaded on the host first (the sandbo
 
 ## Status and next steps
 
-Network and command approval, commit signing and single-branch fast-forward push review are implemented. Use `make test-push` to check the push flow with isolated profiles and a disposable bare repository.
+Network and command approval, commit signing and single-branch fast-forward push review are implemented. Use `make test-push` and `make test-commit` to check each mediated flow with isolated profiles, a disposable repository and real nono.
 
 Next, in order:
 1. **Distribution.** The tag workflow builds the ad hoc-signed universal app and publishes its Sigstore-signed provenance. The first GitHub release still needs live verification. The pack lives in `osmman/nono-packs` and has its own publication and signed registry pull checks. Run `make dist-check` for the app and `make test-pack` for the pack.
-2. **GPG.** After distribution, consider whether pinentry is still needed as a second human check. Preserve global GPG settings.
+2. **GPG.** After distribution, the owner intends to drop per-signature pinentry once the app is the working review gate. When that happens, also remove the agent session's direct gpg-agent grant so the mediated commit is the only signing path. Preserve global GPG settings.

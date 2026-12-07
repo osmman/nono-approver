@@ -1,0 +1,73 @@
+{
+  "extends": "default",
+  "meta": { "name": "commit-review", "version": "1.0.0" },
+  "workdir": { "access": "read" },
+  "filesystem": { "deny": ["$HOME/.nono-approver"] },
+  "command_policies": {
+    "credentials": {
+      "commit-approver": {
+        "type": "local-socket",
+        "mode": "connect",
+        "path": "$HOME/.nono-approver/commit.sock"
+      },
+      "signing-agent": {
+        "type": "local-socket",
+        "mode": "connect",
+        "path": "$HOME/.gnupg/S.gpg-agent.extra"
+      }
+    },
+    "commands": {
+      "git": {
+        "executable": "/usr/bin/git",
+        "from": {
+          "session": {
+            "sandbox": { "fs_read": ["."] },
+            "invocation_policy": {
+              "default": "deny",
+              "allow": [
+                { "argv": { "exact": ["--version"] } },
+                { "argv": { "contains": ["commit"] } }
+              ]
+            }
+          }
+        },
+        "intercept": [
+          {
+            "match": { "argv": { "contains": ["commit"] } },
+            "action": { "type": "passthrough" },
+            "sandbox": {
+              "fs_read": [
+                ".",
+                "@git:common-dir",
+                "@git:toplevel",
+                "@git:hooks-path",
+                "/Applications/Nono Approver.app",
+                "$HOME/.nono-approver",
+                "$HOME/.config/nono/gnupg-sandbox",
+                "/opt/homebrew/opt/gettext/lib",
+                "/opt/homebrew/opt/libgcrypt/lib",
+                "/opt/homebrew/opt/readline/lib",
+                "/opt/homebrew/opt/libassuan/lib",
+                "/opt/homebrew/opt/npth/lib",
+                "/opt/homebrew/opt/libgpg-error/lib"
+              ],
+              "fs_read_file": [
+                "/usr/bin/git",
+                "@git:config-files",
+                "/opt/homebrew/bin/gpg",
+                "/usr/local/bin/gpg",
+                "/usr/bin/gpg"
+              ],
+              "fs_write": [".", "@git:common-dir"],
+              "environment": {
+                "allow_vars": ["PATH", "HOME", "LANG", "LC_*"],
+                "set_vars": { "GNUPGHOME": "$HOME/.config/nono/gnupg-sandbox" }
+              },
+              "use_credentials": ["commit-approver", "signing-agent"]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

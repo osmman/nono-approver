@@ -22,6 +22,8 @@ open "build/Nono Approver.app"
 
 The app listens on `~/.nono-approver/approval.sock` for nono requests, `commit.sock` for signing and `push.sock` for push reviews. The example profile denies the agent session access to the entire socket directory. The host supervisor reaches the webhook outside the sandbox. Set its URL to a literal absolute path such as `unix:///Users/alice/.nono-approver/approval.sock` and use the same directory in `filesystem.deny`. Keep the profile, bundle and socket directory outside every agent write grant. [Example profile](examples/approval-smoke.json) · [Smoke test](docs/smoke.md)
 
+A sandboxed agent commits and pushes through mediated Git commands that hold connect-only credentials for `commit.sock` and `push.sock`; the agent session itself stays denied. [Commit review profile](examples/commit-review.json) · [Push review profile](examples/push-review.json)
+
 Only one instance runs at a time; a second one exits with "already running". A socket left behind by a crash is replaced on the next start. To see startup errors, run `"build/Nono Approver.app/Contents/MacOS/nono-approver"` in a terminal.
 
 The menu-bar shield fills when a request is pending. The window opens by default, and **Review request…** in the shield menu reopens it. Turn on **Use notifications** for a silent macOS banner that opens the review when clicked. If alerts are unavailable, the app opens the window.

@@ -6,7 +6,7 @@ PACK_DIR ?= ../nono-packs/nono-approver
 
 export VERSION BUILD_NUMBER
 
-.PHONY: app app-bundle dist dist-check test e2e test-push test-pack ui-test-app test-ui test-ui-manual test-ui-banner
+.PHONY: app app-bundle dist dist-check test e2e test-push test-commit test-pack ui-test-app test-ui test-ui-manual test-ui-banner
 app: app-bundle
 	codesign --force --sign - "$(APP)/MacOS/nono-commit-signer"
 	codesign --force --sign - "$(APP_BUNDLE)"
@@ -50,6 +50,10 @@ e2e:
 
 test-push:
 	go test -tags e2e -count=1 -timeout 5m -v ./e2e -run '^TestPushReview'
+
+# Real nono commit review from a sandboxed agent; run outside nono, needs gpg.
+test-commit:
+	go test -tags e2e -count=1 -timeout 5m -v ./e2e -run '^TestCommitReviewNono'
 
 test-pack:
 	nono --version
