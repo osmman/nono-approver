@@ -42,7 +42,7 @@ The login account's home contains the app's private directory. It holds `approva
 
 ## Known limits (do not claim more)
 
-- On macOS, regular nono 0.82 sessions can connect to Unix sockets by default. Mediated commands need a connect grant. Keep `~/.nono-approver` protected from sandbox writes.
+- Both example profiles explicitly deny the agent session access to `~/.nono-approver`. The host supervisor calls the approval webhook outside that sandbox. The mediated push command receives a connect-only credential for its own socket. Same-user processes outside nono are outside this boundary.
 - The signer is opt-in. Anything that can choose another signing program or reach the GPG agent directly can sign without review. Keep per-signature pinentry.
 - GPG runs with the caller's environment, which decides the GPG home and agent: it can change who signs or block signing, never what is signed.
 - Commit review refuses merges, amends, detached HEAD, SHA-256 repositories, binary/symlink/submodule changes and oversized commits instead of showing a partial review.

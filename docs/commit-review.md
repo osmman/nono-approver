@@ -11,7 +11,7 @@ git config gpg.format openpgp
 git config gpg.openpgp.program "/path/to/Nono Approver.app/Contents/MacOS/nono-commit-signer"
 ```
 
-Commit as usual with `git commit -S` (or `commit.gpgSign true`). Under nono, the profile must allow reading the app bundle and connecting to `~/.nono-approver/commit.sock`.
+Commit as usual with `git commit -S` (or `commit.gpgSign true`). The signing helper needs read access to the bundle and socket metadata and connect access to `~/.nono-approver/commit.sock`. If your profile denies the agent access to the socket directory, run the signer in a separately mediated Git command with those permissions. Keep the deny rule on the agent session.
 
 ## The dialog
 

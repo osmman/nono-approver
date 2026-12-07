@@ -211,6 +211,10 @@ func TestPushReviewNono(t *testing.T) {
 	t.Run("approved and no-op", func(t *testing.T) {
 		f := h.fixture(t)
 		f.setDecision(allow)
+		path := filepath.Join(h.dir, ".nono-approver", socket.PushSocket)
+		if out, err := f.inSession(`exec /usr/bin/curl -qsv --noproxy '*' --max-time 3 --unix-socket "$1" http://localhost/`, path); err == nil || !(strings.Contains(out, "Operation not permitted") || strings.Contains(out, "Permission denied")) {
+			t.Fatalf("expected the agent session to be denied direct access to the push socket: %v\n%s", err, out)
+		}
 		if out, err := f.run("--version"); err != nil || !strings.Contains(out, "git version") {
 			t.Fatalf("git outside the push intercept: %v\n%s", err, out)
 		}

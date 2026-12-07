@@ -23,7 +23,7 @@ Requires macOS, nono 0.82 or later, and a build from `make app`. Run everything 
    cp examples/approval-smoke.json build/approval-smoke.json
    ```
 
-   In `build/approval-smoke.json`, replace `ACCOUNT` in both `url` values with your user name. Keep the literal absolute socket paths and the built-in `default` base profile so this test is independent of other agent sessions.
+   In `build/approval-smoke.json`, replace every occurrence of `/Users/ACCOUNT` with your login home. The two webhook URLs and the filesystem deny rule must point to the same private directory.
 3. Validate it: `nono profile validate --strict build/approval-smoke.json`
 
 ## Checks

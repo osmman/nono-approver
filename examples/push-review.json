@@ -2,6 +2,7 @@
   "extends": "default",
   "meta": { "name": "push-review", "version": "1.0.0" },
   "workdir": { "access": "read" },
+  "filesystem": { "deny": ["$HOME/.nono-approver"] },
   "command_policies": {
     "credentials": {
       "approver": {

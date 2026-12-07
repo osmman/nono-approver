@@ -6,6 +6,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -84,13 +85,17 @@ func startIn(t *testing.T, dir string, timeoutSecs int, decide func(ctx context.
 	if err != nil {
 		t.Fatal(err)
 	}
+	homeJSON, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = bytes.ReplaceAll(raw, []byte("/Users/ACCOUNT"), homeJSON[1:len(homeJSON)-1])
 	var profile map[string]any
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		t.Fatal(err)
 	}
 	for _, section := range []string{"network", "command_policies"} {
 		backend := profile[section].(map[string]any)["approval_backends"].(map[string]any)["dialog"].(map[string]any)
-		backend["url"] = "unix://" + l.Addr().String()
 		backend["timeout_secs"] = timeoutSecs
 	}
 	out, err := json.Marshal(profile)

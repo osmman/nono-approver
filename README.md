@@ -18,7 +18,7 @@ open "build/Nono Approver.app"
 
 `make test-ui` checks the native review window and notification callbacks in a separate test app using synthetic requests. [Manual UI and banner checks](docs/smoke.md#isolated-ui-checks)
 
-The app listens on `~/.nono-approver/approval.sock` for nono requests, `commit.sock` for signing and `push.sock` for push reviews. Point a nono approval backend at `approval.sock` using a literal absolute URL such as `unix:///Users/alice/.nono-approver/approval.sock`. Keep the bundle and its socket directory outside every sandbox write grant. [Example profile](examples/approval-smoke.json) · [Smoke test](docs/smoke.md)
+The app listens on `~/.nono-approver/approval.sock` for nono requests, `commit.sock` for signing and `push.sock` for push reviews. The example profile denies the agent session access to the entire socket directory. The host supervisor reaches the webhook outside the sandbox. Set its URL to a literal absolute path such as `unix:///Users/alice/.nono-approver/approval.sock` and use the same directory in `filesystem.deny`. Keep the profile, bundle and socket directory outside every agent write grant. [Example profile](examples/approval-smoke.json) · [Smoke test](docs/smoke.md)
 
 Only one instance runs at a time; a second one exits with "already running". A socket left behind by a crash is replaced on the next start. To see startup errors, run `"build/Nono Approver.app/Contents/MacOS/nono-approver"` in a terminal.
 

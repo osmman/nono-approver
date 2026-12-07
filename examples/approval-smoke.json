@@ -2,6 +2,7 @@
   "extends": "default",
   "meta": { "name": "approval-smoke", "version": "1.0.0" },
   "workdir": { "access": "read" },
+  "filesystem": { "deny": ["/Users/ACCOUNT/.nono-approver"] },
   "network": {
     "approval_backends": {
       "dialog": { "type": "webhook", "url": "unix:///Users/ACCOUNT/.nono-approver/approval.sock", "timeout_secs": 30 }
