@@ -16,6 +16,7 @@ type reviewWindow struct {
 	delegate    appkit.NSWindowDelegateObject
 	allow       appkit.NSButton
 	allowForRun appkit.NSButton
+	denyForRun  appkit.NSButton
 	result      func(approval.Decision)
 }
 
@@ -40,7 +41,11 @@ func newReviewWindow(prompt approval.Prompt, result func(approval.Decision)) *re
 	window.SetReleasedWhenClosed(false)
 	window.SetRestorable(false)
 	window.SetTitle(string(prompt.Kind))
-	window.SetContentMinSize(corefoundation.CGSize{Width: 440, Height: 230})
+	minWidth := corefoundation.CGFloat(440)
+	if prompt.Kind == approval.Network {
+		minWidth = 580 // The four network actions must fit side by side.
+	}
+	window.SetContentMinSize(corefoundation.CGSize{Width: minWidth, Height: 230})
 	content := window.ContentView()
 
 	colors := appkit.GetNSColorClass()
@@ -76,7 +81,7 @@ func newReviewWindow(prompt approval.Prompt, result func(approval.Decision)) *re
 	deny.SetKeyEquivalentModifierMask(0)
 	deny.SetActionHandler(func() { w.finish(approval.Deny) })
 
-	allow := w.newAllowButton("Allow once", approval.AllowOnce)
+	allow := w.newChoiceButton("Allow once", approval.AllowOnce)
 	w.allow = allow
 
 	headerRule, footerRule := appkit.NewNSBox(), appkit.NewNSBox()
@@ -121,16 +126,24 @@ func newReviewWindow(prompt approval.Prompt, result func(approval.Decision)) *re
 	deny.SetNextKeyView(allow)
 	allow.SetNextKeyView(text)
 	if prompt.Kind == approval.Network {
-		run := w.newAllowButton("Allow for This Run", approval.AllowForRun)
+		run := w.newChoiceButton("Allow for This Run", approval.AllowForRun)
 		run.SetToolTip("Allow connections to this host and port until the current nono run ends.")
-		run.SetTranslatesAutoresizingMaskIntoConstraints(false)
-		content.AddSubview(run)
+		denyRun := w.newChoiceButton("Deny for This Run", approval.DenyForRun)
+		denyRun.SetToolTip("Deny connections to this host and port until the current nono run ends.")
+		for _, view := range []appkit.INSView{run, denyRun} {
+			view.SetTranslatesAutoresizingMaskIntoConstraints(false)
+			content.AddSubview(view)
+		}
 		run.LeadingAnchor().ConstraintEqualToAnchorConstant(content.LeadingAnchor(), 22).SetActive(true)
-		run.TrailingAnchor().ConstraintLessThanOrEqualToAnchorConstant(deny.LeadingAnchor(), -8).SetActive(true)
+		run.TrailingAnchor().ConstraintLessThanOrEqualToAnchorConstant(denyRun.LeadingAnchor(), -8).SetActive(true)
+		denyRun.TrailingAnchor().ConstraintLessThanOrEqualToAnchorConstant(deny.LeadingAnchor(), -8).SetActive(true)
 		run.CenterYAnchor().ConstraintEqualToAnchor(allow.CenterYAnchor()).SetActive(true)
+		denyRun.CenterYAnchor().ConstraintEqualToAnchor(allow.CenterYAnchor()).SetActive(true)
 		allow.SetNextKeyView(run)
-		run.SetNextKeyView(text)
+		run.SetNextKeyView(denyRun)
+		denyRun.SetNextKeyView(text)
 		w.allowForRun = run
+		w.denyForRun = denyRun
 	}
 	window.SetDefaultButtonCell(nil)
 	window.SetInitialFirstResponder(text)
@@ -144,7 +157,7 @@ func newReviewWindow(prompt approval.Prompt, result func(approval.Decision)) *re
 	return w
 }
 
-func (w *reviewWindow) newAllowButton(title string, choice approval.Decision) appkit.NSButton {
+func (w *reviewWindow) newChoiceButton(title string, choice approval.Decision) appkit.NSButton {
 	button := appkit.NewNSButtonWithTitleTargetAction(title, nil, 0)
 	button.SetKeyEquivalent("")
 	button.SetActionHandler(func() {
@@ -182,7 +195,7 @@ func (w *reviewWindow) close() {
 	objc.Send[objc.ID](delegate.GetID(), objc.Sel("autorelease"))
 }
 
-// Space intentionally activates a focused Allow button from the keyboard.
+// Space intentionally activates a focused action button from the keyboard.
 func permitsButtonActivation(event appkit.NSEvent) bool {
 	if event.ID != 0 {
 		switch event.Type() {

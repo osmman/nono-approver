@@ -17,9 +17,13 @@ func TestReviewResultFailsClosed(t *testing.T) {
 	}{
 		{name: "allow once", kind: approval.Command, choice: approval.AllowOnce, want: approval.AllowOnce},
 		{name: "allow for run", kind: approval.Network, choice: approval.AllowForRun, want: approval.AllowForRun},
+		{name: "deny for run", kind: approval.Network, choice: approval.DenyForRun, want: approval.DenyForRun},
 		{name: "no command grant for run", kind: approval.Command, choice: approval.AllowForRun},
 		{name: "no commit grant for run", kind: approval.Commit, choice: approval.AllowForRun},
 		{name: "no push grant for run", kind: approval.Push, choice: approval.AllowForRun},
+		{name: "no command denial for run", kind: approval.Command, choice: approval.DenyForRun},
+		{name: "no commit denial for run", kind: approval.Commit, choice: approval.DenyForRun},
+		{name: "no push denial for run", kind: approval.Push, choice: approval.DenyForRun},
 		{name: "unknown kind", choice: approval.AllowForRun},
 		{name: "unknown choice", kind: approval.Network, choice: approval.Decision(255)},
 		{name: "deny"},

@@ -55,7 +55,7 @@ func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
 	assertDecision(t, rec, "granted")
 }
 
-func TestRunGrantIsExclusiveToNetworkReviews(t *testing.T) {
+func TestRunDecisionsAreExclusiveToNetworkReviews(t *testing.T) {
 	network := networkBody(`"host":"example.test","port":443,"protocol":"tcp"`)
 	for _, tc := range []struct {
 		name     string
@@ -64,7 +64,9 @@ func TestRunGrantIsExclusiveToNetworkReviews(t *testing.T) {
 		want     string
 	}{
 		{"network", network, review.AllowForRun, "allow_session"},
+		{"network denial", network, review.DenyForRun, "deny_session"},
 		{"command", commandBody("git"), review.AllowForRun, "denied"},
+		{"command denial", commandBody("git"), review.DenyForRun, "denied"},
 		{"unknown decision", network, review.Decision(255), "denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

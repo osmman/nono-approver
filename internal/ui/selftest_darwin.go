@@ -122,7 +122,7 @@ func (p *presenter) testPackagedReview() error {
 	if !onMain(func() bool {
 		text := appkit.NSTextViewFromID(p.window.window.InitialFirstResponder().GetID())
 		want, _ := reviewDetails(active.prompt)
-		return p.window.allowForRun.ID == 0 && text.IsSelectable() && !text.IsEditable() && text.AttributedString().String() == want
+		return p.window.allowForRun.ID == 0 && p.window.denyForRun.ID == 0 && text.IsSelectable() && !text.IsEditable() && text.AttributedString().String() == want
 	}) {
 		return fmt.Errorf("command review did not present the complete selectable request with only single approval")
 	}
@@ -153,6 +153,7 @@ func (p *presenter) testPackagedReview() error {
 		}},
 		{"Allow once", 3, approval.AllowOnce, func(w *reviewWindow) bool { return w.sendSpace(w.allow) }},
 		{"Allow for This Run", 0, approval.AllowForRun, func(w *reviewWindow) bool { return w.sendSpace(w.allowForRun) }},
+		{"Deny for This Run", 0, approval.DenyForRun, func(w *reviewWindow) bool { return w.sendSpace(w.denyForRun) }},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		result := make(chan approval.Decision, 1)
@@ -166,7 +167,8 @@ func (p *presenter) testPackagedReview() error {
 				text := appkit.NSTextViewFromID(p.window.window.InitialFirstResponder().GetID())
 				want, _ := reviewDetails(prompt)
 				return text.AttributedString().String() == want &&
-					(p.window.allowForRun.ID != 0) == (prompt.Kind == approval.Network)
+					(p.window.allowForRun.ID != 0) == (prompt.Kind == approval.Network) &&
+					(p.window.denyForRun.ID != 0) == (prompt.Kind == approval.Network)
 			}) {
 			cancel()
 			return fmt.Errorf("could not exercise %s on a review window", action.name)
@@ -179,10 +181,17 @@ func (p *presenter) testPackagedReview() error {
 				}
 				w.window.SetContentSize(w.window.ContentMinSize())
 				w.window.ContentView().LayoutSubtreeIfNeeded()
-				run := w.allowForRun.Frame()
-				return w.allowForRun.Title() == action.name &&
-					run.Size.Width+1 >= w.allowForRun.IntrinsicContentSize().Width &&
-					run.Origin.X+run.Size.Width < w.allow.Frame().Origin.X
+				if w.allowForRun.Title() != "Allow for This Run" || w.denyForRun.Title() != "Deny for This Run" {
+					return false
+				}
+				for _, button := range []appkit.NSButton{w.allowForRun, w.denyForRun} {
+					frame := button.Frame()
+					if frame.Size.Width+1 < button.IntrinsicContentSize().Width ||
+						frame.Origin.X+frame.Size.Width >= w.allow.Frame().Origin.X {
+						return false
+					}
+				}
+				return true
 			}) {
 				cancel()
 				return fmt.Errorf("network approval actions do not fit at minimum window size")
@@ -211,7 +220,7 @@ func (p *presenter) testPackagedReview() error {
 			return fmt.Errorf("%s did not clear the review", action.name)
 		}
 	}
-	fmt.Println("PASS close denies, deliberate Space allows once or for this run, and run approval is network-only")
+	fmt.Println("PASS close denies, deliberate Space allows or denies once or for this run, and run answers are network-only")
 	return nil
 }
 

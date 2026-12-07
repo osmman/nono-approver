@@ -46,6 +46,7 @@ nono run --profile build/approval-smoke.json --allow-cwd -- sh -c 'git --version
 | Use notifications | Turn on **Use notifications** and grant macOS permission. With another app in front, a silent banner appears. Click it to open the pending review. When alerts are unavailable, the window opens. |
 | Allow once | The command succeeds. Running it again asks again. |
 | Allow for This Run | In the network check, review `example.com` on port `443` and choose **Allow for This Run**. Both connections succeed after one prompt. Start the check again and the first connection asks again. |
+| Deny for This Run | In the network check, choose **Deny for This Run**. Both connections fail after one prompt. Start the check again and the first connection asks again. |
 | Deny, Escape or close window | The command fails and the app keeps running. |
 | Return key | Does not approve. |
 | Timeout | Leave the dialog for 30 seconds: the command fails, and a late click does nothing. |

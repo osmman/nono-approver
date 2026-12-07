@@ -8,7 +8,7 @@ Developers run AI coding agents inside [nono](https://github.com/nolabs-ai/nono)
 
 Hard requirements from the owner:
 - Native macOS UI in Go (readable to the owner); no Python, npm or webview.
-- All reviews offer **Allow once** and **Deny**. Only network reviews also offer **Allow for This Run**, scoped by nono to that proxy session and exact host and port. The app never caches grants. Closing, Escape, timeout, disconnect or app exit never grants a pending request. Return never approves.
+- All reviews offer **Allow once** and **Deny**. Only network reviews also offer **Allow for This Run** and **Deny for This Run**, scoped by nono to that proxy session and exact host and port. The app never caches grants. Closing, Escape, timeout, disconnect or app exit never grants a pending request. Return never approves.
 - Two agent sessions must never receive each other's decision.
 - For Git commits, show exactly what will be signed and sign exactly that.
 

@@ -137,6 +137,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeDecision(w, "granted", "")
 		case decision == review.AllowForRun && prompt.Kind == review.Network:
 			writeDecision(w, "allow_session", "")
+		case decision == review.DenyForRun && prompt.Kind == review.Network:
+			writeDecision(w, "deny_session", "")
 		default:
 			writeDecision(w, "denied", "")
 		}

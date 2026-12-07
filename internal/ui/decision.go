@@ -27,7 +27,8 @@ func (r *review) decision(choice approval.Decision, stopped <-chan struct{}) app
 	if !r.canDecide(stopped) {
 		return approval.Deny
 	}
-	if choice == approval.AllowOnce || (choice == approval.AllowForRun && r.prompt.Kind == approval.Network) {
+	if choice == approval.AllowOnce ||
+		((choice == approval.AllowForRun || choice == approval.DenyForRun) && r.prompt.Kind == approval.Network) {
 		return choice
 	}
 	return approval.Deny

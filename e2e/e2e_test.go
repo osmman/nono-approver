@@ -261,6 +261,13 @@ func TestNetworkApprovalScope(t *testing.T) {
 			runs:     2,
 			requests: []string{destination, "Host: \"example.com\"\nPort: 444", "Host: \"other.invalid\"\nPort: 443"},
 		},
+		{
+			name:     "denied for run",
+			decision: review.DenyForRun,
+			script:   deniedConnect("https://example.com/") + " && " + deniedConnect("https://example.com/"),
+			runs:     2,
+			requests: []string{destination},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, run := isolatedFixture(t, func(_ context.Context, details string) review.Decision {
