@@ -5,10 +5,11 @@ import "strings"
 type Kind string
 
 const (
-	Network Kind = "Network approval"
-	Command Kind = "Command approval"
-	Commit  Kind = "Commit signing review"
-	Push    Kind = "Git push review"
+	Network  Kind = "Network approval"
+	Command  Kind = "Command approval"
+	Endpoint Kind = "Endpoint approval"
+	Commit   Kind = "Commit signing review"
+	Push     Kind = "Git push review"
 )
 
 // Decision is the operator's answer to one prompt. Only network reviews

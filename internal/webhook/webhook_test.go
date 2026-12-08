@@ -57,6 +57,7 @@ func TestNetworkRenderingEscapesUntrustedText(t *testing.T) {
 
 func TestRunDecisionsAreExclusiveToNetworkReviews(t *testing.T) {
 	network := networkBody(`"host":"example.test","port":443,"protocol":"tcp"`)
+	endpoint := endpointBody(`"route_id":"github","credential_route":null,"upstream":"api.github.com","method":"POST","path":"/graphql","rule_label":"endpoint_policy.default[POST /graphql]"`)
 	for _, tc := range []struct {
 		name     string
 		body     string
@@ -67,6 +68,8 @@ func TestRunDecisionsAreExclusiveToNetworkReviews(t *testing.T) {
 		{"network denial", network, review.DenyForRun, "deny_session"},
 		{"command", commandBody("git"), review.AllowForRun, "denied"},
 		{"command denial", commandBody("git"), review.DenyForRun, "denied"},
+		{"endpoint", endpoint, review.AllowForRun, "denied"},
+		{"endpoint denial", endpoint, review.DenyForRun, "denied"},
 		{"unknown decision", network, review.Decision(255), "denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,6 +136,88 @@ func TestLiteralNetworkAndCommandArgumentsAreDisplayedSeparately(t *testing.T) {
 			return review.AllowOnce
 		})
 		assertDecision(t, serve(h, commandBody("git"), "30"), "granted")
+	})
+}
+
+func TestEndpointRequestRendering(t *testing.T) {
+	t.Run("escapes untrusted text", func(t *testing.T) {
+		body := endpointBody(`"route_id":"github","credential_route":"github","upstream":"https://api.github.com\u202e","method":"POST\n","path":"/repos/o\u202e/r/pulls","rule_label":"endpoint_policy.default[POST /repos/o\u202e/r/pulls]","future_field":{"ignored":true}`)
+		h := Handler(func(_ context.Context, prompt review.Prompt) review.Decision {
+			if prompt.Kind != review.Endpoint {
+				t.Errorf("kind = %q", prompt.Kind)
+			}
+			if prompt.Summary != `Send "POST\n /repos/o\u202e/r/pulls" to "https://api.github.com\u202e"?` {
+				t.Errorf("summary = %q", prompt.Summary)
+			}
+			request := []review.Field{
+				{Label: "Method", Value: `"POST\n"`},
+				{Label: "Path", Value: `"/repos/o\u202e/r/pulls"`},
+				{Label: "Upstream", Value: `"https://api.github.com\u202e"`},
+				{Label: "Rule", Value: `"endpoint_policy.default[POST /repos/o\u202e/r/pulls]"`},
+				{Label: "Route", Value: `"github"`},
+				{Label: "Credential route", Value: `"github"`},
+			}
+			wantContext := []review.Field{
+				{Label: "Session", Value: `"s"`},
+				{Label: "Request ID", Value: `"r"`},
+				{Label: "Child PID", Value: "0"},
+			}
+			if len(prompt.Sections) != 2 || prompt.Sections[0].Title != "Request" ||
+				!slices.Equal(prompt.Sections[0].Fields, request) || prompt.Sections[1].Title != "Request context" ||
+				!slices.Equal(prompt.Sections[1].Fields, wantContext) {
+				t.Errorf("unexpected sections: %+v", prompt.Sections)
+			}
+			return review.AllowOnce
+		})
+		assertDecision(t, serve(h, body, "30"), "granted")
+	})
+	t.Run("optional fields", func(t *testing.T) {
+		body := endpointBody(`"route_id":"_ep_example.test","credential_route":null,"upstream":"https://example.test","method":"POST","path":"/items","rule_label":"endpoint_policy.approve[POST /**]","operation":"DescribeThings"`)
+		h := Handler(func(_ context.Context, prompt review.Prompt) review.Decision {
+			request := []review.Field{
+				{Label: "Method", Value: `"POST"`},
+				{Label: "Path", Value: `"/items"`},
+				{Label: "Upstream", Value: `"https://example.test"`},
+				{Label: "Rule", Value: `"endpoint_policy.approve[POST /**]"`},
+				{Label: "Route", Value: `"_ep_example.test"`},
+				{Label: "Credential route", Value: "(none)"},
+				{Label: "Operation", Value: `"DescribeThings"`},
+			}
+			if len(prompt.Sections) != 2 || !slices.Equal(prompt.Sections[0].Fields, request) {
+				t.Errorf("unexpected sections: %+v", prompt.Sections)
+			}
+			return review.Deny
+		})
+		assertDecision(t, serve(h, body, "30"), "denied")
+	})
+	t.Run("replays a captured nono 0.82 request", func(t *testing.T) {
+		const body = `{"backend":"dialog","request":{"capability_type":"endpoint","request_id":"proxy-endpoint-approval-example.com-443-1796730958358796000-0","route_id":"_ep_example.com","credential_route":null,"upstream":"https://example.com","method":"POST","path":"/submit","rule_label":"endpoint_policy.default[POST /submit]","operation":null,"reason":"endpoint approval required by endpoint_policy.default[POST /submit] for POST /submit","child_pid":0,"session_id":"33686306e614e4e3"}}`
+		h := Handler(func(_ context.Context, prompt review.Prompt) review.Decision {
+			if prompt.Kind != review.Endpoint || prompt.Summary != `Send "POST /submit" to "https://example.com"?` {
+				t.Errorf("kind = %q, summary = %q", prompt.Kind, prompt.Summary)
+			}
+			request := []review.Field{
+				{Label: "Method", Value: `"POST"`},
+				{Label: "Path", Value: `"/submit"`},
+				{Label: "Upstream", Value: `"https://example.com"`},
+				{Label: "Rule", Value: `"endpoint_policy.default[POST /submit]"`},
+				{Label: "Route", Value: `"_ep_example.com"`},
+				{Label: "Credential route", Value: "(none)"},
+			}
+			wantContext := []review.Field{
+				{Label: "Session", Value: `"33686306e614e4e3"`},
+				{Label: "Request ID", Value: `"proxy-endpoint-approval-example.com-443-1796730958358796000-0"`},
+				{Label: "Child PID", Value: "0"},
+				{Label: "Reason", Value: `"endpoint approval required by endpoint_policy.default[POST /submit] for POST /submit"`},
+			}
+			if len(prompt.Sections) != 2 || prompt.Sections[0].Title != "Request" ||
+				!slices.Equal(prompt.Sections[0].Fields, request) || prompt.Sections[1].Title != "Request context" ||
+				!slices.Equal(prompt.Sections[1].Fields, wantContext) {
+				t.Errorf("unexpected sections: %+v", prompt.Sections)
+			}
+			return review.AllowOnce
+		})
+		assertDecision(t, serve(h, body, "30"), "granted")
 	})
 }
 
@@ -203,11 +288,14 @@ func TestNullConsumedFieldsAreMalformed(t *testing.T) {
 	badCommandArgs := strings.Replace(command, `"args":[]`, `"args":[null]`, 1)
 	badCaller := strings.Replace(command, `"caller":""`, `"caller":null`, 1)
 	badChildPID := strings.Replace(command, `"child_pid":1`, `"child_pid":null`, 1)
+	endpoint := endpointBody(`"route_id":"github","credential_route":null,"upstream":"api.github.com","method":"POST","path":"/graphql","rule_label":"endpoint_policy.default[POST /graphql]"`)
 	cases := map[string]string{
-		"argv element": badCommandArgs,
-		"caller":       badCaller,
-		"child pid":    badChildPID,
-		"resolved ip":  networkBody(`"host":"example.test","port":443,"protocol":"tcp","resolved_ips":[null]`),
+		"argv element":        badCommandArgs,
+		"caller":              badCaller,
+		"child pid":           badChildPID,
+		"resolved ip":         networkBody(`"host":"example.test","port":443,"protocol":"tcp","resolved_ips":[null]`),
+		"endpoint upstream":   strings.Replace(endpoint, `"upstream":"api.github.com"`, `"upstream":null`, 1),
+		"endpoint rule label": strings.Replace(endpoint, `"rule_label":"endpoint_policy.default[POST /graphql]"`, `"rule_label":null`, 1),
 	}
 	calls := 0
 	h := Handler(func(context.Context, review.Prompt) review.Decision {
@@ -397,6 +485,10 @@ func commandBody(command string) string {
 	encoded, _ := json.Marshal(command)
 	return `{"backend":"review","request":{"capability_type":"command","request_id":"r","session_id":"s","reason":null,"child_pid":1,"command":` +
 		string(encoded) + `,"args":[],"caller":"","intercept_rule":""}}`
+}
+
+func endpointBody(fields string) string {
+	return `{"backend":"review","request":{"capability_type":"endpoint","request_id":"r","session_id":"s","reason":null,"child_pid":0,` + fields + `}}`
 }
 
 func baseRequest(kind string) string {

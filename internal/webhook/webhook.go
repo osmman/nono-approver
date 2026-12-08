@@ -216,6 +216,17 @@ type commandRequest struct {
 	InterceptRule *string   `json:"intercept_rule"`
 }
 
+type endpointRequest struct {
+	requestCommon
+	RouteID         *string `json:"route_id"`
+	CredentialRoute *string `json:"credential_route"` // null when the request carries no credential
+	Upstream        *string `json:"upstream"`
+	Method          *string `json:"method"`
+	Path            *string `json:"path"`
+	RuleLabel       *string `json:"rule_label"`
+	Operation       *string `json:"operation"` // AWS operation name, null elsewhere
+}
+
 func (r requestCommon) fields() ([]review.Field, error) {
 	if r.CapabilityType == nil || r.RequestID == nil || *r.RequestID == "" ||
 		r.SessionID == nil || *r.SessionID == "" || r.ChildPID == nil || *r.ChildPID < 0 ||
@@ -323,6 +334,49 @@ func renderRequest(raw json.RawMessage) (review.Prompt, bool, error) {
 			Summary: "Run " + executable + "?",
 			Sections: []review.Section{
 				{Title: "Command", Fields: fields},
+				{Title: "Request context", Fields: contextFields},
+			},
+		}, true, nil
+	case "endpoint":
+		var req endpointRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return review.Prompt{}, false, err
+		}
+		contextFields, err := req.requestCommon.fields()
+		if err != nil {
+			return review.Prompt{}, false, err
+		}
+		if req.RouteID == nil || *req.RouteID == "" || req.Upstream == nil || *req.Upstream == "" ||
+			req.Method == nil || *req.Method == "" || req.Path == nil || *req.Path == "" ||
+			req.RuleLabel == nil || *req.RuleLabel == "" {
+			return review.Prompt{}, false, errors.New("invalid endpoint request")
+		}
+		credentialRoute := "(none)"
+		if req.CredentialRoute != nil {
+			if *req.CredentialRoute == "" {
+				return review.Prompt{}, false, errors.New("invalid endpoint request")
+			}
+			credentialRoute = strconv.QuoteToASCII(*req.CredentialRoute)
+		}
+		fields := []review.Field{
+			{Label: "Method", Value: strconv.QuoteToASCII(*req.Method)},
+			{Label: "Path", Value: strconv.QuoteToASCII(*req.Path)},
+			{Label: "Upstream", Value: strconv.QuoteToASCII(*req.Upstream)},
+			{Label: "Rule", Value: strconv.QuoteToASCII(*req.RuleLabel)},
+			{Label: "Route", Value: strconv.QuoteToASCII(*req.RouteID)},
+			{Label: "Credential route", Value: credentialRoute},
+		}
+		if req.Operation != nil {
+			if *req.Operation == "" {
+				return review.Prompt{}, false, errors.New("invalid endpoint request")
+			}
+			fields = append(fields, review.Field{Label: "Operation", Value: strconv.QuoteToASCII(*req.Operation)})
+		}
+		return review.Prompt{
+			Kind:    review.Endpoint,
+			Summary: "Send " + strconv.QuoteToASCII(*req.Method+" "+*req.Path) + " to " + strconv.QuoteToASCII(*req.Upstream) + "?",
+			Sections: []review.Section{
+				{Title: "Request", Fields: fields},
 				{Title: "Request context", Fields: contextFields},
 			},
 		}, true, nil

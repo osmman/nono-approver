@@ -84,6 +84,24 @@ var samples = []approval.Prompt{
 			{Title: "Outgoing commits", Text: `1be64f03e875001ea7fbbe56529385706bf24fc9  "Update the greeting"`},
 		},
 	},
+	{
+		Kind: approval.Endpoint, Summary: `Send "POST /repos/osmman/nono-approver/pulls" to "https://api.github.com"?`,
+		Sections: []approval.Section{
+			{Title: "Request", Fields: []approval.Field{
+				{Label: "Method", Value: `"POST"`},
+				{Label: "Path", Value: `"/repos/osmman/nono-approver/pulls"`},
+				{Label: "Upstream", Value: `"https://api.github.com"`},
+				{Label: "Rule", Value: `"endpoint_policy.default[POST /repos/osmman/nono-approver/pulls]"`},
+				{Label: "Route", Value: `"github"`},
+				{Label: "Credential route", Value: `"github"`},
+			}},
+			{Title: "Request context", Fields: []approval.Field{
+				{Label: "Session", Value: `"sample-endpoint"`},
+				{Label: "Request ID", Value: `"req-0106"`},
+				{Label: "Child PID", Value: "0"},
+			}},
+		},
+	},
 }
 
 // RunUITest exercises the production presenter with a distinct test bundle.
@@ -102,7 +120,7 @@ func RunUITest(selfTest bool) {
 			dispatch.MainQueue().Async(ui.selfTest)
 			return
 		}
-		names := []string{"Try network request…", "Try command request…", "Try commit review…", "Try push review…"}
+		names := []string{"Try network request…", "Try command request…", "Try commit review…", "Try push review…", "Try endpoint request…"}
 		for i, prompt := range samples {
 			menuAction(menu, names[i], "", func() {
 				go func() {

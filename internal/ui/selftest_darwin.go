@@ -154,6 +154,7 @@ func (p *presenter) testPackagedReview() error {
 		{"Allow once", 3, approval.AllowOnce, func(w *reviewWindow) bool { return w.sendSpace(w.allow) }},
 		{"Allow for This Run", 0, approval.AllowForRun, func(w *reviewWindow) bool { return w.sendSpace(w.allowForRun) }},
 		{"Deny for This Run", 0, approval.DenyForRun, func(w *reviewWindow) bool { return w.sendSpace(w.denyForRun) }},
+		{"Escape", 4, approval.Deny, func(w *reviewWindow) bool { return w.sendEscape() }},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		result := make(chan approval.Decision, 1)

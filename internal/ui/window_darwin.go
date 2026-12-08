@@ -29,6 +29,8 @@ func newReviewWindow(prompt approval.Prompt, result func(approval.Decision)) *re
 	case approval.Command:
 		symbol = "terminal"
 		size.Height = 450
+	case approval.Endpoint:
+		symbol = "lock.shield"
 	case approval.Push:
 		symbol = "arrow.up.circle"
 		size = corefoundation.CGSize{Width: 740, Height: 560}

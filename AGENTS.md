@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guide for AI coding sessions working on this repository. Read it before changing anything. User-facing docs include the [README](README.md), [smoke checks](docs/smoke.md), [commit signing review](docs/commit-review.md), [push review](docs/push-review.md) and [distribution](docs/distribution.md).
+Guide for AI coding sessions working on this repository. Read it before changing anything. User-facing docs include the [README](README.md), [smoke checks](docs/smoke.md), [commit signing review](docs/commit-review.md), [push review](docs/push-review.md), [endpoint review](docs/endpoint-review.md) and [distribution](docs/distribution.md).
 
 ## Purpose
 
@@ -18,7 +18,7 @@ Hard requirements from the owner:
 |---|---|
 | `main_darwin.go` | Serves the approval sockets and runs AppKit. Its push-client mode runs in the command sandbox. |
 | `internal/ui` | Native AppKit dialog via `github.com/tmc/apple`. `Review` serializes dialogs and fails closed. |
-| `internal/webhook` | nono [approval webhook v1](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md) (unsigned): network and command requests, queue, deadlines. |
+| `internal/webhook` | nono [approval webhook v1](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md) (unsigned): network, command and endpoint requests, queue, deadlines. |
 | `internal/socket` | Private `~/.nono-approver/` (0700), sockets (0600), stale-socket replacement, account home lookup. |
 | `internal/commitreview` | `POST /commit-review`: parses Git's unsigned commit, reads refs and hash-verified objects without running repo code, renders the message and changed-file list, rechecks branch after the dialog, and materializes the verified files for the external diff viewer configured in `~/.nono-approver/config.json`. |
 | `cmd/nono-commit-signer` | Git `gpg.openpgp.program`: sends the exact bytes for review, then runs GPG on those bytes. |
@@ -26,7 +26,7 @@ Hard requirements from the owner:
 | `internal/pushgit` | Resolves an ordinary `git push` and sends the approved commit ID with a lease on the expected destination tip. |
 | `e2e/uitest/` | With the `uitest` build tag, a separate test app exercises the production review window and notification callbacks with synthetic requests. |
 | `e2e/` | Build tag `e2e`: real nono CLI, Git and GPG against the real handlers; only the dialog is scripted. |
-| `examples/` | nono profiles extending built-in `default`: `approval-smoke.json` routes approvals to the app; `commit-review.json` and `push-review.json` mediate Git commit and push through command sandboxes holding connect-only socket credentials. |
+| `examples/` | nono profiles: `approval-smoke.json` routes approvals to the app; `commit-review.json` and `push-review.json` mediate Git commit and push through command sandboxes holding connect-only socket credentials; `github-review.json` is a capability layer that adds an `endpoint_policy` keeping the GitHub token read-only except on approval. |
 
 The login account's home contains the app's private directory. It holds `approval.sock` for nono, `commit.sock` for signing and `push.sock` for push review. Clients look up the account home from the OS.
 
@@ -44,6 +44,7 @@ The login account's home contains the app's private directory. It holds `approva
 
 - All example profiles explicitly deny the agent session access to `~/.nono-approver`. The host supervisor calls the approval webhook outside that sandbox. The mediated commit and push commands each receive a connect-only credential for their own socket. The commit mediation is a passthrough intercept that runs the real Git; review still happens at signing time, inside the signer. Same-user processes outside nono are outside this boundary.
 - The signer is opt-in. Anything that can choose another signing program or reach the GPG agent directly can sign without review. Keep per-signature pinentry.
+- Endpoint reviews gate HTTP method and path only. The request body is not shown, and reads that share a write's method and path (GitHub's `POST /graphql`) ask like writes.
 - GPG runs with the caller's environment, which decides the GPG home and agent: it can change who signs or block signing, never what is signed.
 - Commit review refuses merges, amends, detached HEAD, SHA-256 repositories, binary/symlink/submodule changes and oversized commits instead of showing a partial review.
 
@@ -71,7 +72,7 @@ Sandbox gotchas: new Go modules must be downloaded on the host first (the sandbo
 
 ## Status and next steps
 
-Network and command approval, commit signing and single-branch fast-forward push review are implemented. Use `make test-push` and `make test-commit` to check each mediated flow with isolated profiles, a disposable repository and real nono.
+Network, command and endpoint approval, commit signing and single-branch fast-forward push review are implemented. Use `make test-push` and `make test-commit` to check each mediated flow with isolated profiles, a disposable repository and real nono.
 
 Next, in order:
 1. **Distribution.** The tag workflow builds the ad hoc-signed universal app and publishes its Sigstore-signed provenance. The first GitHub release still needs live verification. The pack lives in `osmman/nono-packs` and has its own publication and signed registry pull checks. Run `make dist-check` for the app and `make test-pack` for the pack.

@@ -1,8 +1,8 @@
 # Nono Approver
 
-A macOS menu-bar app for [nono's approval webhook](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md). Network and command requests appear in a native window. **Allow once** answers only the waiting request. **Deny**, Escape or closing the window refuses it.
+A macOS menu-bar app for [nono's approval webhook](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md). Network, command and endpoint requests appear in a native window. **Allow once** answers only the waiting request. **Deny**, Escape or closing the window refuses it.
 
-For repeated network connections, **Allow for This Run** lets every process in that `nono run` connect to the displayed host and port, and **Deny for This Run** refuses all of them without asking again. nono remembers either answer until its proxy session ends, even if you quit Nono Approver. A separate run asks independently. Commands, commit signing and pushes always require an individual approval when reviewed.
+For repeated network connections, **Allow for This Run** lets every process in that `nono run` connect to the displayed host and port, and **Deny for This Run** refuses all of them without asking again. nono remembers either answer until its proxy session ends, even if you quit Nono Approver. A separate run asks independently. Commands, endpoint approvals, commit signing and pushes always require an individual approval when reviewed.
 
 GitHub releases bundle the app and its Git signing helper for Apple Silicon and Intel. Verify the ZIP with its Sigstore attestation before opening the ad hoc-signed app. The companion nono pack routes network approvals to the current user's app. [GitHub releases](https://github.com/osmman/nono-approver/releases) · [Installation, verification and pack setup](docs/distribution.md)
 
@@ -24,6 +24,8 @@ The app listens on `~/.nono-approver/approval.sock` for nono requests, `commit.s
 
 A sandboxed agent commits and pushes through mediated Git commands that hold connect-only credentials for `commit.sock` and `push.sock`; the agent session itself stays denied. [Commit review profile](examples/commit-review.json) · [Push review profile](examples/push-review.json)
 
+Endpoint reviews gate API writes behind a nono `endpoint_policy`. The GitHub example keeps the session's token read-only — GET and HEAD flow, every other method on the API host asks. [Endpoint review profile](examples/github-review.json) · [Endpoint review](docs/endpoint-review.md)
+
 Only one instance runs at a time; a second one exits with "already running". A socket left behind by a crash is replaced on the next start. To see startup errors, run `"build/Nono Approver.app/Contents/MacOS/nono-approver"` in a terminal.
 
 The menu-bar shield fills when a request is pending. The window opens by default, and **Review request…** in the shield menu reopens it. Turn on **Use notifications** for a silent macOS banner that opens the review when clicked. If alerts are unavailable, the app opens the window.
@@ -32,6 +34,8 @@ AI coding sessions: read [AGENTS.md](AGENTS.md) first.
 
 ## Scope
 
-Network reviews show the host, port, protocol and resolved addresses. Command reviews list the executable and each numbered argument, including empty arguments. Commit reviews show the message, signing details and the changed-file list; the diff opens in a configured external viewer, and edge whitespace in the message is underlined so it cannot hide. [Commit signing review](docs/commit-review.md)
+Network reviews show the host, port, protocol and resolved addresses. Command reviews list the executable and each numbered argument, including empty arguments. Endpoint reviews show the HTTP method, path, upstream origin and the rule that asked; the request body is not part of the review. [Endpoint review](docs/endpoint-review.md)
+
+Commit reviews show the message, signing details and the changed-file list; the diff opens in a configured external viewer, and edge whitespace in the message is underlined so it cannot hide. [Commit signing review](docs/commit-review.md)
 
 Push reviews show the destination, both branch tips and the full list of outgoing commits before one existing branch advances. [Git push review](docs/push-review.md)
