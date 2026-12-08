@@ -18,7 +18,7 @@ Hard requirements from the owner:
 |---|---|
 | `main_darwin.go` | Serves the approval sockets and runs AppKit. Its push-client mode runs in the command sandbox. |
 | `internal/ui` | Native AppKit dialog via `github.com/tmc/apple`. `Review` serializes dialogs and fails closed. |
-| `internal/webhook` | nono [approval webhook v1](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md) (unsigned): network, command and endpoint requests, queue, deadlines. |
+| `internal/webhook` | nono [approval webhook v1](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md) (unsigned): network, command and endpoint requests, queue, deadlines, requester identification (peer PID of the webhook connection, resolved via `ps`/`lsof`). |
 | `internal/socket` | Private `~/.nono-approver/` (0700), sockets (0600), stale-socket replacement, account home lookup. |
 | `internal/commitreview` | `POST /commit-review`: parses Git's unsigned commit, reads refs and hash-verified objects without running repo code, renders the message and changed-file list, rechecks branch after the dialog, and materializes the verified files for the external diff viewer configured in `~/.nono-approver/config.json`. |
 | `cmd/nono-commit-signer` | Git `gpg.openpgp.program`: sends the exact bytes for review, then runs GPG on those bytes. |

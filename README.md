@@ -36,6 +36,8 @@ AI coding sessions: read [AGENTS.md](AGENTS.md) first.
 
 Network reviews show the host, port, protocol and resolved addresses. Command reviews list the executable and each numbered argument, including empty arguments. Endpoint reviews show the HTTP method, path, upstream origin and the rule that asked; the request body is not part of the review. [Endpoint review](docs/endpoint-review.md)
 
+Every review names the asking session: the window shows the requesting process's command line, PID and working directory, so parallel sessions are distinguishable.
+
 Commit reviews show the message, signing details and the changed-file list; the diff opens in a configured external viewer, and edge whitespace in the message is underlined so it cannot hide. [Commit signing review](docs/commit-review.md)
 
 Push reviews show the destination, both branch tips and the full list of outgoing commits before one existing branch advances. [Git push review](docs/push-review.md)

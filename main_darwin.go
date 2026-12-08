@@ -96,16 +96,17 @@ func run() error {
 			_ = os.RemoveAll(dir)
 		}
 	}
-	defer serve(l, webhook.Handler(ui.Review)).Close()
-	defer serve(cl, commitreview.Handler(privateDir, viewer, reviewOnce)).Close()
-	defer serve(pl, pushreview.Handler(filepath.Dir(pl.Addr().String()), reviewOnce)).Close()
+	defer serve(l, webhook.Handler(ui.Review), webhook.ConnContext).Close()
+	defer serve(cl, commitreview.Handler(privateDir, viewer, reviewOnce), nil).Close()
+	defer serve(pl, pushreview.Handler(filepath.Dir(pl.Addr().String()), reviewOnce), nil).Close()
 	ui.Run()
 	return nil
 }
 
-func serve(l net.Listener, h http.Handler) *http.Server {
+func serve(l net.Listener, h http.Handler, connContext func(context.Context, net.Conn) context.Context) *http.Server {
 	server := &http.Server{
 		Handler:           h,
+		ConnContext:       connContext,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       5 * time.Second,
 		IdleTimeout:       5 * time.Second,

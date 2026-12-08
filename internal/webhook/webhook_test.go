@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -446,6 +449,56 @@ func TestQueueOverloadFailsClosed(t *testing.T) {
 	}
 	for _, done := range dones {
 		<-done
+	}
+}
+
+func TestRequesterIdentification(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("peer PID identification is darwin-only")
+	}
+	if os.Getenv("NONO_CAP_FILE") != "" {
+		t.Skip("unix socket connects are blocked inside nono; run on the host")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "approval.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	prompts := make(chan review.Prompt, 1)
+	server := &http.Server{
+		ConnContext: ConnContext,
+		Handler: Handler(func(_ context.Context, prompt review.Prompt) review.Decision {
+			prompts <- prompt
+			return review.AllowOnce
+		}),
+	}
+	go server.Serve(l)
+	defer server.Close()
+
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", path)
+		},
+	}
+	client := &http.Client{Transport: transport}
+	defer transport.CloseIdleConnections()
+	resp, err := client.Post("http://unix/", "application/json", strings.NewReader(commandBody("git")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	select {
+	case prompt := <-prompts:
+		details := prompt.Details()
+		wantPID := fmt.Sprintf("(pid %d)", os.Getpid())
+		if !strings.Contains(details, "Requester: ") || !strings.Contains(details, wantPID) {
+			t.Fatalf("details do not identify the requesting process %q:\n%s", wantPID, details)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("review callback was not called")
 	}
 }
 

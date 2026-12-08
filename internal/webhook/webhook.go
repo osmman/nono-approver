@@ -105,6 +105,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeDecision(w, "denied", "unsupported capability_type")
 		return
 	}
+	if req := identifyRequester(r.Context()); req != nil {
+		prompt = req.augment(prompt)
+	}
 
 	job := &pendingReview{
 		ctx:      ctx,

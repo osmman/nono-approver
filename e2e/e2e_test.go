@@ -71,13 +71,16 @@ func startIn(t *testing.T, dir string, timeoutSecs int, decide func(ctx context.
 		t.Fatal(err)
 	}
 	a := &approver{}
-	a.server = &http.Server{Handler: webhook.Handler(func(ctx context.Context, prompt review.Prompt) review.Decision {
-		details := prompt.Details()
-		a.mu.Lock()
-		a.asked = append(a.asked, details)
-		a.mu.Unlock()
-		return decide(ctx, details)
-	})}
+	a.server = &http.Server{
+		ConnContext: webhook.ConnContext,
+		Handler: webhook.Handler(func(ctx context.Context, prompt review.Prompt) review.Decision {
+			details := prompt.Details()
+			a.mu.Lock()
+			a.asked = append(a.asked, details)
+			a.mu.Unlock()
+			return decide(ctx, details)
+		}),
+	}
 	go a.server.Serve(l)
 	t.Cleanup(func() { a.server.Close() })
 
@@ -205,6 +208,9 @@ func TestCommandAllowOnceAsksEveryTime(t *testing.T) {
 	}
 	if !strings.Contains(asked[0], "git") || !strings.Contains(asked[0], `"--version"`) {
 		t.Fatalf("dialog does not show the command and its argument:\n%s", asked[0])
+	}
+	if !strings.Contains(asked[0], `Requester: "nono run`) {
+		t.Fatalf("dialog does not identify the requesting session:\n%s", asked[0])
 	}
 }
 
