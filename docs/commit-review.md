@@ -26,7 +26,7 @@ The mediated commit grants no shell, so a commit hook or an editor (`git commit`
 
 ## The dialog
 
-It shows the requested key, worktree, branch, author, the complete message and the list of changed files with their modes, all computed from Git objects, not from the working tree. The diff itself opens in your [configured external viewer](#external-diff-viewer); without one, the review shows the file list only. Leading and trailing spaces in the message are underlined with dots so edge whitespace cannot hide. **Allow once** lets GPG sign; your usual pinentry still applies. **Deny**, Escape, closing the window or a 2-minute timeout fails the commit. Every attempt asks again.
+It shows the requested key, worktree, branch, author, the complete message and the list of changed files with their modes, all computed from Git objects, not from the working tree. The diff itself opens in your [configured external viewer](#external-diff-viewer); without one, the review shows the file list only. Leading and trailing spaces in the message are underlined with dots so edge whitespace cannot hide. **Allow once** lets GPG sign; your usual pinentry still applies. **Deny**, Escape, closing the window or a 30-minute timeout fails the commit. Every attempt asks again.
 
 Refused without a dialog: merges, amends, detached HEAD, SHA-256 repositories, binary files, symlink or submodule changes, and commits over the size limits (128 KiB of commit data, 1 MiB per file, 256 changed files, 2 MiB of diff). The reason is printed in the app's log.
 
@@ -60,7 +60,7 @@ Stock VS Code cannot compare two directories; use the embedded diff or one of th
 Know what you are trusting:
 
 - The viewer runs outside the app with your privileges, like pinentry. Pick tools you trust. It only ever receives the verified snapshots from the app's private directory, never your worktree.
-- Opening the viewer is never a decision. The dialog stays open; **Deny**, Escape, closing the window and the 2-minute timeout still fail the commit. A viewer left open after the review changes nothing.
+- Opening the viewer is never a decision. The dialog stays open; **Deny**, Escape, closing the window and the 30-minute timeout still fail the commit. A viewer left open after the review changes nothing.
 - The app deletes both directories when the review finishes, and sweeps leftovers from a crash at startup.
 
 ## Limits

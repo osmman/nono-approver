@@ -105,7 +105,7 @@ func review(home, cwd, key string, payload []byte) error {
 func requestGrant(transport http.RoundTripper, cwd, key string, payload []byte) error {
 	client := &http.Client{
 		Transport:     transport,
-		Timeout:       2 * time.Minute,
+		Timeout:       30 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	req, err := http.NewRequest(http.MethodPost, "http://localhost/commit-review", bytes.NewReader(payload))

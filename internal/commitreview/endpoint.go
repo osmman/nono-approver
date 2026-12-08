@@ -50,7 +50,7 @@ func Handler(scratchDir string, viewer review.DiffViewer, decide func(context.Co
 			http.Error(w, "another commit review is open", http.StatusServiceUnavailable)
 			return
 		}
-		deadline := time.Now().Add(115 * time.Second) // Reply within the signer's two-minute budget.
+		deadline := time.Now().Add(1795 * time.Second) // Reply within the signer's thirty-minute budget.
 		ctx, cancel := context.WithDeadline(r.Context(), deadline)
 		defer cancel()
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPayloadBytes))
