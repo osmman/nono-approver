@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"regexp"
 	"strings"
 
 	approval "github.com/osmman/nono-approver/internal/review"
@@ -16,7 +15,6 @@ func setReviewDetails(text appkit.NSTextView, prompt approval.Prompt) {
 	objc.AutoreleasePool(func() {
 		fonts, colors := appkit.GetNSFontClass(), appkit.GetNSColorClass()
 		mono := fonts.MonospacedSystemFontOfSizeWeight(13, appkit.NSFontWeights.Regular)
-		monoBold := fonts.MonospacedSystemFontOfSizeWeight(13, appkit.NSFontWeights.Semibold)
 		title := fonts.SystemFontOfSizeWeight(14, appkit.NSFontWeights.Bold)
 		label := fonts.SystemFontOfSizeWeight(13, appkit.NSFontWeights.Medium)
 
@@ -42,7 +40,8 @@ func setReviewDetails(text appkit.NSTextView, prompt approval.Prompt) {
 		body.SetLineSpacing(2)
 
 		font, foreground := appkit.FontAttributeName, appkit.ForegroundColorAttributeName
-		background, paragraph := appkit.BackgroundColorAttributeName, appkit.ParagraphStyleAttributeName
+		paragraph := appkit.ParagraphStyleAttributeName
+		underline, underlineColor := appkit.UnderlineStyleAttributeName, appkit.UnderlineColorAttributeName
 		styles := [...]foundation.NSDictionary{
 			plainDetail: detailAttributes(detailAttribute{font, mono}, detailAttribute{foreground, colors.TextColor()},
 				detailAttribute{appkit.LigatureAttributeName, foundation.GetNSNumberClass().NumberWithInt(0)}),
@@ -50,10 +49,9 @@ func setReviewDetails(text appkit.NSTextView, prompt approval.Prompt) {
 			labelDetail:   detailAttributes(detailAttribute{font, label}, detailAttribute{foreground, colors.SecondaryLabelColor()}),
 			rowsDetail:    detailAttributes(detailAttribute{paragraph, row}),
 			bodyDetail:    detailAttributes(detailAttribute{paragraph, body}),
-			fileDetail:    detailAttributes(detailAttribute{font, monoBold}),
-			diffHeader:    detailAttributes(detailAttribute{font, monoBold}, detailAttribute{foreground, colors.SecondaryLabelColor()}),
-			addedDetail:   detailAttributes(detailAttribute{background, colors.SystemGreenColor().ColorWithAlphaComponent(0.17)}),
-			removedDetail: detailAttributes(detailAttribute{background, colors.SystemRedColor().ColorWithAlphaComponent(0.17)}),
+			whitespaceDetail: detailAttributes(
+				detailAttribute{underline, foundation.GetNSNumberClass().NumberWithInt(int32(appkit.NSUnderlineStyleSingle | appkit.NSUnderlineStylePatternDot))},
+				detailAttribute{underlineColor, colors.SecondaryLabelColor()}),
 		}
 
 		attributed := foundation.NewNSMutableAttributedStringWithStringAttributes(content, styles[plainDetail])
@@ -93,10 +91,7 @@ const (
 	labelDetail
 	rowsDetail
 	bodyDetail
-	fileDetail
-	diffHeader
-	addedDetail
-	removedDetail
+	whitespaceDetail
 )
 
 type detailRun struct {
@@ -132,8 +127,8 @@ func (d *detailText) style(from, to uint, style detailStyle) {
 }
 
 func reviewDetails(prompt approval.Prompt) (string, []detailRun) {
-	// Limit optional attributes and diff scanning independently of the literal text.
-	labels, diffBytes, diffRuns := 128, 128<<10, 512
+	// Limit optional attributes independently of the literal text.
+	labels, edgeRuns := 128, 512
 	var d detailText
 	for i, section := range prompt.Sections {
 		if section.Title != "" {
@@ -154,16 +149,8 @@ func reviewDetails(prompt approval.Prompt) (string, []detailRun) {
 		d.style(rows, d.length, rowsDetail)
 		s := reviewDisplayText(section.Text)
 		start := d.append(s)
-		if section.Diff {
-			n := min(len(s), diffBytes)
-			diffBytes -= n
-			if n < len(s) {
-				n = strings.LastIndexByte(s[:n], '\n') + 1
-			}
-			diffRuns -= d.styleDiff(s[:n], start, diffRuns)
-		} else {
-			d.style(start, d.length, bodyDetail)
-		}
+		d.style(start, d.length, bodyDetail)
+		edgeRuns -= d.markBodyEdgeSpaces(s, start, edgeRuns)
 		if s != "" && i+1 < len(prompt.Sections) {
 			// Separate the next heading without consuming a literal trailing newline.
 			d.append("\n")
@@ -183,32 +170,38 @@ func utf16Length(s string) uint {
 	return n
 }
 
-var unifiedHunk = regexp.MustCompile(`^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@($| )`)
-
-func (d *detailText) styleDiff(s string, start uint, limit int) int {
+// markBodyEdgeSpaces underlines edge whitespace on body lines, such as
+// the commit message, within a run budget.
+func (d *detailText) markBodyEdgeSpaces(s string, start uint, limit int) int {
 	before := len(d.runs)
-	var inHunk bool
 	for line := range strings.SplitAfterSeq(s, "\n") {
 		if len(d.runs)-before >= limit {
 			break
 		}
-		header := strings.TrimSuffix(line, "\n")
-		style := plainDetail
-		switch {
-		case strings.HasPrefix(header, "File: "):
-			style, inHunk = fileDetail, false
-		case !inHunk && (header == "--- before" || header == "+++ after"):
-			style = diffHeader
-		case strings.HasPrefix(header, "@@ ") && unifiedHunk.MatchString(header):
-			style, inHunk = diffHeader, true
-		case inHunk && strings.HasPrefix(header, "+"):
-			style = addedDetail
-		case inHunk && strings.HasPrefix(header, "-"):
-			style = removedDetail
-		}
-		end := start + utf16Length(line)
-		d.style(start, end, style)
-		start = end
+		d.markEdgeSpaces(strings.TrimSuffix(line, "\n"), start)
+		start += utf16Length(line)
 	}
 	return len(d.runs) - before
+}
+
+// markEdgeSpaces underlines the leading and trailing spaces of one line so
+// untrusted edge whitespace stays visible without escaping it into text.
+// Only the renderer applies this style, so file content cannot forge it.
+func (d *detailText) markEdgeSpaces(line string, base uint) {
+	if line == "" {
+		return
+	}
+	lead := len(line) - len(strings.TrimLeft(line, " "))
+	trail := len(line) - len(strings.TrimRight(line, " "))
+	if lead == len(line) { // Spaces only; one run covers the whole line.
+		d.style(base, base+uint(lead), whitespaceDetail)
+		return
+	}
+	if lead > 0 {
+		d.style(base, base+uint(lead), whitespaceDetail)
+	}
+	if trail > 0 {
+		end := base + utf16Length(line)
+		d.style(end-uint(trail), end, whitespaceDetail)
+	}
 }

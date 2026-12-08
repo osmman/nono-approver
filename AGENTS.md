@@ -20,7 +20,7 @@ Hard requirements from the owner:
 | `internal/ui` | Native AppKit dialog via `github.com/tmc/apple`. `Review` serializes dialogs and fails closed. |
 | `internal/webhook` | nono [approval webhook v1](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md) (unsigned): network and command requests, queue, deadlines. |
 | `internal/socket` | Private `~/.nono-approver/` (0700), sockets (0600), stale-socket replacement, account home lookup. |
-| `internal/commitreview` | `POST /commit-review`: parses Git's unsigned commit, reads refs and hash-verified objects without running repo code, renders message and diff, rechecks branch after the dialog. |
+| `internal/commitreview` | `POST /commit-review`: parses Git's unsigned commit, reads refs and hash-verified objects without running repo code, renders the message and changed-file list, rechecks branch after the dialog, and materializes the verified files for the external diff viewer configured in `~/.nono-approver/config.json`. |
 | `cmd/nono-commit-signer` | Git `gpg.openpgp.program`: sends the exact bytes for review, then runs GPG on those bytes. |
 | `internal/pushreview` | Serves `POST /push-review`, verifies outgoing history and returns a grant bound to the exact update. |
 | `internal/pushgit` | Resolves an ordinary `git push` and sends the approved commit ID with a lease on the expected destination tip. |

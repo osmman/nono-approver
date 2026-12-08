@@ -75,7 +75,7 @@ func newSigning(t *testing.T) *signing {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.server = &http.Server{Handler: commitreview.Handler(filepath.Join(dir, ".nono-approver"), func(_ context.Context, prompt review.Prompt) bool {
+	s.server = &http.Server{Handler: commitreview.Handler(filepath.Join(dir, ".nono-approver"), review.DiffViewer{}, func(_ context.Context, prompt review.Prompt) bool {
 		details := prompt.Details()
 		s.mu.Lock()
 		s.asked = append(s.asked, details)
@@ -154,8 +154,9 @@ func TestCommitSignsExactlyWhatWasShown(t *testing.T) {
 	s := newSigning(t)
 	s.stage(t, "note.txt", "reviewed\n")
 	out, err := s.commit("Reviewed message", func(details string) bool {
-		if !strings.Contains(details, "+reviewed") || !strings.Contains(details, "Reviewed message") {
-			t.Errorf("dialog does not show the change and message:\n%s", details)
+		if !strings.Contains(details, "Changed files (1)") || !strings.Contains(details, `Added "note.txt"`) ||
+			!strings.Contains(details, "Reviewed message") || strings.Contains(details, "+reviewed") {
+			t.Errorf("dialog does not show the file list and message:\n%s", details)
 			return false
 		}
 		s.write(t, "note.txt", "changed while the dialog was open\n")

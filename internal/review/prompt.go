@@ -25,16 +25,31 @@ const (
 
 // Prompt holds the validated display content for one approval request.
 type Prompt struct {
-	Kind     Kind
-	Summary  string
-	Sections []Section
+	Kind       Kind
+	Summary    string
+	Sections   []Section
+	DiffViewer DiffViewer
 }
+
+// DiffViewer names an external tool that can display the file changes of a
+// review next to the app's own dialog. The zero value shows no viewer button.
+type DiffViewer struct {
+	Label   string
+	Command []string
+	Before  string // Directory with the parent-side files
+	After   string // Directory with the commit-side files
+}
+
+// Command placeholders replaced with the Before and After directories.
+const (
+	BeforePlaceholder = "{before}"
+	AfterPlaceholder  = "{after}"
+)
 
 type Section struct {
 	Title  string
 	Fields []Field
 	Text   string
-	Diff   bool
 }
 
 type Field struct {

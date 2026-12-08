@@ -168,7 +168,8 @@ func (p *presenter) testPackagedReview() error {
 				want, _ := reviewDetails(prompt)
 				return text.AttributedString().String() == want &&
 					(p.window.allowForRun.ID != 0) == (prompt.Kind == approval.Network) &&
-					(p.window.denyForRun.ID != 0) == (prompt.Kind == approval.Network)
+					(p.window.denyForRun.ID != 0) == (prompt.Kind == approval.Network) &&
+					(p.window.openViewer.ID != 0) == (len(prompt.DiffViewer.Command) != 0)
 			}) {
 			cancel()
 			return fmt.Errorf("could not exercise %s on a review window", action.name)
@@ -221,6 +222,32 @@ func (p *presenter) testPackagedReview() error {
 		}
 	}
 	fmt.Println("PASS close denies, deliberate Space allows or denies once or for this run, and run answers are network-only")
+
+	// The external diff viewer button launches a tool but never decides the review.
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		result := make(chan approval.Decision, 1)
+		prompt := samples[2]
+		go func() { result <- Review(ctx, prompt) }()
+		if !waitFor(func() bool { return p.window != nil && p.window.window.IsKeyWindow() }) ||
+			!onMain(func() bool {
+				return p.window != nil && p.window.openViewer.ID != 0 && p.window.openViewer.Title() == "Open in Test"
+			}) {
+			return fmt.Errorf("commit review did not offer the configured diff viewer")
+		}
+		if !onMain(func() bool { return p.window.sendSpace(p.window.openViewer) }) {
+			return fmt.Errorf("could not activate the diff viewer button")
+		}
+		if !waitFor(p.keysDrained) || !onMain(func() bool { return p.current != nil && len(p.current.result) == 0 }) {
+			return fmt.Errorf("the diff viewer button resolved the review")
+		}
+		if !onMain(func() bool { return p.window.sendEscape() }) ||
+			!waitFor(func() bool { return p.current == nil && hasDecision(result, approval.Deny) }) {
+			return fmt.Errorf("Escape did not deny after opening the diff viewer")
+		}
+	}
+	fmt.Println("PASS the diff viewer button launches without deciding; Escape still denies")
 	return nil
 }
 

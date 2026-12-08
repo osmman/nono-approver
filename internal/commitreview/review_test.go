@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/osmman/nono-approver/internal/review"
 )
 
 func treeDiff(ctx context.Context, worktree, scratchDir, parent, tree string) (string, error) {
@@ -20,7 +22,7 @@ func treeDiff(ctx context.Context, worktree, scratchDir, parent, tree string) (s
 		return "", err
 	}
 	defer store.Close()
-	return diffFromCommon(ctx, store, scratchDir, parent, tree)
+	return diffFromCommon(ctx, store, scratchDir, parent, tree, "")
 }
 
 func readWorktreeState(t *testing.T, worktree string) (worktreeState, error) {
@@ -73,7 +75,7 @@ func TestParseCommitPayloadRejectsUnsupportedHeadersAndText(t *testing.T) {
 
 func TestDisplayMessageMakesAmbiguousTextVisible(t *testing.T) {
 	got := displayMessage("  subject  \nnext\tline\r\nx\\x20\u202e")
-	want := `\x20\x20subject\x20\x20` + "\n" + `next\tline\r` + "\n" + `x\\x20\u202e`
+	want := "  subject  \n" + `next\tline\r` + "\n" + `x\\x20\u202e`
 	if got != want {
 		t.Fatalf("displayMessage() = %q, want %q", got, want)
 	}
@@ -153,15 +155,15 @@ func TestPreviewRecheckDetectsBranchSwitchWithSameTip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompt, recheck, err := preview(context.Background(), linked, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), "fixture key", payload)
+	prompt, recheck, err := preview(context.Background(), linked, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), review.DiffViewer{}, "fixture key", payload)
 	if err != nil {
 		t.Fatal(err)
 	}
 	details := prompt.Details()
 	if !strings.Contains(details, `Branch: "refs/heads/review-branch"`) ||
-		!strings.Contains(details, `\x20\x20subject\x20\x20`) ||
+		!strings.Contains(details, "\n  subject  \n") ||
 		!strings.Contains(details, "tracked.txt") {
-		t.Fatalf("preview omitted branch, escaped message, or changed file:\n%s", details)
+		t.Fatalf("preview omitted branch, message, or changed file:\n%s", details)
 	}
 	if err := recheck(context.Background()); err != nil {
 		t.Fatalf("unchanged worktree did not recheck: %v", err)
@@ -171,6 +173,77 @@ func TestPreviewRecheckDetectsBranchSwitchWithSameTip(t *testing.T) {
 	runGit(t, linked, "switch", "--quiet", "same-tip")
 	if err := recheck(context.Background()); err == nil {
 		t.Fatal("recheck accepted a different branch with the same tip")
+	}
+}
+
+func TestPreviewMaterializesViewerTrees(t *testing.T) {
+	repo := newGitRepo(t)
+	write := func(name, text string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("old.txt", "old\n", 0600)
+	write(filepath.Join("nested", "file.txt"), "before\n", 0600)
+	runGit(t, repo, "add", "--", ".")
+	runGit(t, repo, "commit", "--quiet", "-m", "first")
+	parent := strings.TrimSpace(string(runGit(t, repo, "rev-parse", "HEAD")))
+
+	// Stage the commit under review without committing it, as git commit -S would.
+	write(filepath.Join("nested", "file.txt"), "after\n", 0600)
+	write("added.txt", "added\n", 0600)
+	write("script.sh", "#!/bin/sh\n", 0755)
+	runGit(t, repo, "rm", "--quiet", "old.txt")
+	runGit(t, repo, "add", "--", ".")
+	tree := strings.TrimSpace(string(runGit(t, repo, "write-tree")))
+	identity := "User <test@example.org> 1700000000 +0000"
+	payload := []byte("tree " + tree + "\nparent " + parent +
+		"\nauthor " + identity + "\ncommitter " + identity + "\n\nsecond\n")
+
+	viewDir := t.TempDir()
+	viewer := review.DiffViewer{Label: "test", Command: []string{"/bin/true", review.BeforePlaceholder, review.AfterPlaceholder},
+		Before: filepath.Join(viewDir, "before"), After: filepath.Join(viewDir, "after")}
+	gitDir, common, err := gitDirs(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, _, err := preview(context.Background(), repo, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), viewer, "fixture key", payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prompt.DiffViewer.Label != viewer.Label || prompt.DiffViewer.Before != viewer.Before ||
+		prompt.DiffViewer.After != viewer.After || len(prompt.DiffViewer.Command) != 3 {
+		t.Fatalf("prompt viewer = %+v, want %+v", prompt.DiffViewer, viewer)
+	}
+	content := func(side, name string) (string, error) {
+		data, err := os.ReadFile(filepath.Join(viewDir, side, name))
+		return string(data), err
+	}
+	if text, err := content("before", filepath.Join("nested", "file.txt")); err != nil || text != "before\n" {
+		t.Errorf("parent side of modified file = %q, %v", text, err)
+	}
+	if text, err := content("after", filepath.Join("nested", "file.txt")); err != nil || text != "after\n" {
+		t.Errorf("commit side of modified file = %q, %v", text, err)
+	}
+	if text, err := content("before", "old.txt"); err != nil || text != "old\n" {
+		t.Errorf("parent side of deleted file = %q, %v", text, err)
+	}
+	if _, err := os.Stat(filepath.Join(viewDir, "after", "old.txt")); !os.IsNotExist(err) {
+		t.Errorf("commit side unexpectedly holds the deleted file: %v", err)
+	}
+	if text, err := content("after", "added.txt"); err != nil || text != "added\n" {
+		t.Errorf("commit side of added file = %q, %v", text, err)
+	}
+	if _, err := os.Stat(filepath.Join(viewDir, "before", "added.txt")); !os.IsNotExist(err) {
+		t.Errorf("parent side unexpectedly holds the added file: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(viewDir, "after", "script.sh"))
+	if err != nil || info.Mode().Perm() != 0755 {
+		t.Errorf("executable bit lost in viewer tree: %v, %v", info, err)
 	}
 }
 
@@ -209,7 +282,7 @@ func TestRefuseAmendOfInitialCommit(t *testing.T) {
 	}
 	const who = "Reviewer <r@example.org> 1700000000 +0000"
 	unsigned := []byte("tree " + tree + "\nauthor " + who + "\ncommitter " + who + "\n\namended message\n")
-	if _, grant, err := preview(context.Background(), repo, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), "fixture key", unsigned); err == nil || grant != nil {
+	if _, grant, err := preview(context.Background(), repo, testRoot(t, gitDir), testRoot(t, common), t.TempDir(), review.DiffViewer{}, "fixture key", unsigned); err == nil || grant != nil {
 		t.Fatal("accepted parentless amendment on an existing branch")
 	}
 }

@@ -17,6 +17,7 @@ type reviewWindow struct {
 	allow       appkit.NSButton
 	allowForRun appkit.NSButton
 	denyForRun  appkit.NSButton
+	openViewer  appkit.NSButton
 	result      func(approval.Decision)
 }
 
@@ -144,6 +145,26 @@ func newReviewWindow(prompt approval.Prompt, result func(approval.Decision)) *re
 		denyRun.SetNextKeyView(text)
 		w.allowForRun = run
 		w.denyForRun = denyRun
+	}
+	if prompt.Kind == approval.Commit && len(prompt.DiffViewer.Command) > 0 {
+		// Opening the external viewer is never a decision; the review
+		// stays open and still fails closed on Escape, close or timeout.
+		open := appkit.NewNSButtonWithTitleTargetAction("Open in "+prompt.DiffViewer.Label, nil, 0)
+		open.SetKeyEquivalent("")
+		open.SetActionHandler(func() {
+			current := appkit.GetNSApplicationClass().SharedApplication().CurrentEvent()
+			if permitsButtonActivation(appkit.NSEventFromID(current.GetID())) {
+				go launchDiffViewer(prompt.DiffViewer)
+			}
+		})
+		open.SetTranslatesAutoresizingMaskIntoConstraints(false)
+		content.AddSubview(open)
+		open.LeadingAnchor().ConstraintEqualToAnchorConstant(content.LeadingAnchor(), 22).SetActive(true)
+		open.TrailingAnchor().ConstraintLessThanOrEqualToAnchorConstant(deny.LeadingAnchor(), -8).SetActive(true)
+		open.CenterYAnchor().ConstraintEqualToAnchor(allow.CenterYAnchor()).SetActive(true)
+		allow.SetNextKeyView(open)
+		open.SetNextKeyView(text)
+		w.openViewer = open
 	}
 	window.SetDefaultButtonCell(nil)
 	window.SetInitialFirstResponder(text)

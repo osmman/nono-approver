@@ -21,8 +21,10 @@ import (
 // Handler serves POST /commit-review for nono-commit-signer. The worktree
 // comes from the signer's working directory; it only selects where to look
 // up objects, which are verified by hash, and the branch shown in the dialog.
-// scratchDir must be private to the app (not writable by any sandbox).
-func Handler(scratchDir string, decide func(context.Context, review.Prompt) bool) http.Handler {
+// scratchDir must be private to the app (not writable by any sandbox). A
+// configured viewer adds a button that opens an external diff tool on the
+// verified file trees; without one the dialog's embedded diff stands alone.
+func Handler(scratchDir string, viewer review.DiffViewer, decide func(context.Context, review.Prompt) bool) http.Handler {
 	// One review at a time; a second signer gets a clear refusal, not a queue.
 	busy := make(chan struct{}, 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +58,7 @@ func Handler(scratchDir string, decide func(context.Context, review.Prompt) bool
 			http.Error(w, "invalid or oversized commit payload", http.StatusBadRequest)
 			return
 		}
-		prompt, recheck, done, err := previewAt(ctx, root, scratchDir, string(key), body)
+		prompt, recheck, done, err := previewAt(ctx, root, scratchDir, viewer, string(key), body)
 		if err != nil {
 			// Git details stay in the host log, not in the sandboxed caller's output.
 			log.Printf("commit review refused: %.240q", err.Error())
@@ -95,8 +97,10 @@ func worktree(hint, scratchDir string) (string, error) {
 }
 
 // previewAt opens the worktree's Git directories once; all reads, including
-// the recheck after the dialog, go through these handles.
-func previewAt(ctx context.Context, root, scratchDir, key string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, done func(), err error) {
+// the recheck after the dialog, go through these handles. With a configured
+// viewer it also materializes the verified file trees into a private
+// per-review directory that is removed when the review finishes.
+func previewAt(ctx context.Context, root, scratchDir string, viewer review.DiffViewer, key string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, done func(), err error) {
 	gitDir, commonDir, err := gitDirs(root)
 	if err != nil {
 		return review.Prompt{}, nil, nil, err
@@ -111,7 +115,17 @@ func previewAt(ctx context.Context, root, scratchDir, key string, payload []byte
 		return review.Prompt{}, nil, nil, err
 	}
 	done = func() { meta.Close(); store.Close() }
-	prompt, recheck, err = preview(ctx, root, meta, store, scratchDir, key, payload)
+	if len(viewer.Command) > 0 {
+		viewDir, err := os.MkdirTemp(scratchDir, "nono-view-")
+		if err != nil {
+			done()
+			return review.Prompt{}, nil, nil, errors.New("cannot create private diff viewer directory")
+		}
+		viewer.Before, viewer.After = filepath.Join(viewDir, "before"), filepath.Join(viewDir, "after")
+		cleanup := done
+		done = func() { cleanup(); _ = os.RemoveAll(viewDir) }
+	}
+	prompt, recheck, err = preview(ctx, root, meta, store, scratchDir, viewer, key, payload)
 	if err != nil {
 		done()
 		return review.Prompt{}, nil, nil, err

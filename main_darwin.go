@@ -84,8 +84,20 @@ func run() error {
 	reviewOnce := func(ctx context.Context, prompt review.Prompt) bool {
 		return ui.Review(ctx, prompt) == review.AllowOnce
 	}
+	privateDir := filepath.Dir(cl.Addr().String())
+	viewer, err := commitreview.LoadDiffViewer(privateDir)
+	if err != nil {
+		log.Printf("diff viewer disabled: %v", err)
+	}
+	// The listener refused to start next to a running instance, so no review
+	// is active; viewer trees still on disk are leftovers from a crash.
+	if stale, err := filepath.Glob(filepath.Join(privateDir, "nono-view-*")); err == nil {
+		for _, dir := range stale {
+			_ = os.RemoveAll(dir)
+		}
+	}
 	defer serve(l, webhook.Handler(ui.Review)).Close()
-	defer serve(cl, commitreview.Handler(filepath.Dir(cl.Addr().String()), reviewOnce)).Close()
+	defer serve(cl, commitreview.Handler(privateDir, viewer, reviewOnce)).Close()
 	defer serve(pl, pushreview.Handler(filepath.Dir(pl.Addr().String()), reviewOnce)).Close()
 	ui.Run()
 	return nil

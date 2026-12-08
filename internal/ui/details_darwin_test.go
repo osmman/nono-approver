@@ -10,16 +10,13 @@ import (
 	"github.com/tmc/apple/foundation"
 )
 
-func TestReviewDetailsKeepsLiteralBodyAndDiffMarkers(t *testing.T) {
-	const message = "File: literal commit message 😀\n\n@@ -2 +2 @@\n+literal\n"
-	const file = "File: Modified \"😀\"\n"
-	const headers = "--- before\n+++ after\n@@ -2 +2,2 @@\n"
-	const removed = "--- before\n"
-	const added = "+++ after\n+more 😀\n"
+func TestReviewDetailsKeepsLiteralBodyText(t *testing.T) {
+	const message = "File: literal commit message 😀\n"
+	const list = "Changed files (2)\nAdded \"empty.txt\"\nModified \"😀\"\n"
 	prompt := approval.Prompt{Sections: []approval.Section{
 		{Title: "Metadata", Fields: []approval.Field{{Label: "Path", Value: "🌿\x00"}}},
 		{Title: "Commit message", Text: message},
-		{Title: "Diff", Text: file + headers + removed + added, Diff: true},
+		{Title: "Changes", Text: list},
 	}}
 	content, runs := reviewDetails(prompt)
 	type part struct {
@@ -32,11 +29,8 @@ func TestReviewDetailsKeepsLiteralBodyAndDiffMarkers(t *testing.T) {
 		{"Commit message\n", headingDetail},
 		{message, bodyDetail},
 		{"\n", plainDetail},
-		{"Diff\n", headingDetail},
-		{file, fileDetail},
-		{headers, diffHeader},
-		{removed, removedDetail},
-		{added, addedDetail},
+		{"Changes\n", headingDetail},
+		{list, bodyDetail},
 	}
 	var wantText strings.Builder
 	var wantRuns []detailRun
@@ -57,17 +51,36 @@ func TestReviewDetailsKeepsLiteralBodyAndDiffMarkers(t *testing.T) {
 	}
 }
 
+func TestReviewDetailsMarksEdgeWhitespace(t *testing.T) {
+	const message = "  subject  \nplain line\n  \n"
+	prompt := approval.Prompt{Sections: []approval.Section{{Title: "Commit message", Text: message}}}
+	content, runs := reviewDetails(prompt)
+	if want := "Commit message\n" + message; content != want {
+		t.Fatalf("content = %q, want %q", content, want)
+	}
+	wantRuns := []detailRun{
+		{headingDetail, foundation.NSRange{Location: 0, Length: 15}},
+		{bodyDetail, foundation.NSRange{Location: 15, Length: 26}},
+		{whitespaceDetail, foundation.NSRange{Location: 15, Length: 2}},
+		{whitespaceDetail, foundation.NSRange{Location: 24, Length: 2}},
+		{whitespaceDetail, foundation.NSRange{Location: 38, Length: 2}},
+	}
+	if !slices.Equal(runs, wantRuns) {
+		t.Fatalf("runs = %#v\nwant %#v", runs, wantRuns)
+	}
+}
+
 func TestReviewDetailsCapsStylingWithoutDroppingText(t *testing.T) {
 	fields := make([]approval.Field, 512)
 	for i := range fields {
 		fields[i] = approval.Field{Label: "Label", Value: "value"}
 	}
-	diff := "File: Modified \"file\"\n--- before\n+++ after\n@@ -1,40000 +1,40000 @@\n" + strings.Repeat("-old\n+new\n", 40000)
-	content, runs := reviewDetails(approval.Prompt{Sections: []approval.Section{{Fields: fields}, {Text: diff, Diff: true}}})
-	if want := strings.Repeat("Label\tvalue\n", len(fields)) + diff; content != want {
+	body := strings.Repeat("  edge  \n", 600)
+	content, runs := reviewDetails(approval.Prompt{Sections: []approval.Section{{Fields: fields}, {Text: body}}})
+	if want := strings.Repeat("Label\tvalue\n", len(fields)) + body; content != want {
 		t.Fatal("review text changed at the styling limit")
 	}
-	if len(runs) != 128+1+512 {
-		t.Fatalf("got %d runs for %d fields and %d bytes of diff", len(runs), len(fields), len(diff))
+	if len(runs) != 128+1+512+1 {
+		t.Fatalf("got %d runs for %d fields and 600 edge-whitespace lines", len(runs), len(fields))
 	}
 }

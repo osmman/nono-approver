@@ -26,9 +26,42 @@ The mediated commit grants no shell, so a commit hook or an editor (`git commit`
 
 ## The dialog
 
-It shows the requested key, worktree, branch, author, the complete message and a per-file diff computed from Git objects, not from the working tree. **Allow once** lets GPG sign; your usual pinentry still applies. **Deny**, Escape, closing the window or a 2-minute timeout fails the commit. Every attempt asks again.
+It shows the requested key, worktree, branch, author, the complete message and the list of changed files with their modes, all computed from Git objects, not from the working tree. The diff itself opens in your [configured external viewer](#external-diff-viewer); without one, the review shows the file list only. Leading and trailing spaces in the message are underlined with dots so edge whitespace cannot hide. **Allow once** lets GPG sign; your usual pinentry still applies. **Deny**, Escape, closing the window or a 2-minute timeout fails the commit. Every attempt asks again.
 
 Refused without a dialog: merges, amends, detached HEAD, SHA-256 repositories, binary files, symlink or submodule changes, and commits over the size limits (128 KiB of commit data, 1 MiB per file, 256 changed files, 2 MiB of diff). The reason is printed in the app's log.
+
+## External diff viewer
+
+The diff is not rendered in the dialog; it opens in one external tool of your choice. Create `~/.nono-approver/config.json`:
+
+```json
+{
+  "diff_viewer": {
+    "label": "FileMerge",
+    "command": ["/usr/bin/opendiff", "{before}", "{after}"]
+  }
+}
+```
+
+The command runs without a shell. `{before}` and `{after}` are replaced with two directories the app materializes from the same hash-verified Git objects the file list comes from: `before/` holds the parent's files and `after/` the commit's, at their repository paths with the executable bit preserved, so directory-comparing tools show the whole commit at once. Omit both placeholders and the two directories are appended as the last arguments. `label` is optional and names the button; the default is the executable's name. Remove the file (or the `diff_viewer` key) and reviews show the file list only.
+
+Tools that compare two directories:
+
+| Tool | Command |
+|---|---|
+| FileMerge (ships with the Xcode command-line tools) | `["/usr/bin/opendiff", "{before}", "{after}"]` |
+| Kaleidoscope | `["/usr/local/bin/ksdiff", "{before}", "{after}"]` |
+| JetBrains IDEs (Tools → Create Command-line Launcher first) | `["/usr/local/bin/idea", "diff", "{before}", "{after}"]` |
+| Beyond Compare | `["/Applications/Beyond Compare.app/Contents/MacOS/bcompare", "{before}", "{after}"]` |
+| Araxis Merge | `["/Applications/Araxis Merge.app/Contents/Utilities/compare", "{before}", "{after}"]` |
+
+Stock VS Code cannot compare two directories; use the embedded diff or one of the tools above.
+
+Know what you are trusting:
+
+- The viewer runs outside the app with your privileges, like pinentry. Pick tools you trust. It only ever receives the verified snapshots from the app's private directory, never your worktree.
+- Opening the viewer is never a decision. The dialog stays open; **Deny**, Escape, closing the window and the 2-minute timeout still fail the commit. A viewer left open after the review changes nothing.
+- The app deletes both directories when the review finishes, and sweeps leftovers from a crash at startup.
 
 ## Limits
 

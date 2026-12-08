@@ -27,7 +27,7 @@ type reviewChange struct {
 	before, now reviewEntry
 }
 
-func diffFromCommon(ctx context.Context, commonDir *os.Root, scratchDir, oldCommit, newTree string) (string, error) {
+func diffFromCommon(ctx context.Context, commonDir *os.Root, scratchDir, oldCommit, newTree, viewDir string) (string, error) {
 	if !reviewOID(newTree) || oldCommit != "" && !reviewOID(oldCommit) {
 		return "", errors.New("commit review requires exact lowercase SHA-1 object IDs")
 	}
@@ -38,6 +38,7 @@ func diffFromCommon(ctx context.Context, commonDir *os.Root, scratchDir, oldComm
 		return "", err
 	}
 	defer close()
+	o.viewDir = viewDir
 
 	var oldTree string
 	if oldCommit != "" {
@@ -309,6 +310,14 @@ func (o *reviewObjects) fileDiff(c reviewChange, body *reviewOutput) error {
 			return err
 		}
 	}
+	if o.viewDir != "" {
+		if err := writeViewBlob(o.viewDir, "before", c.path, c.before, before); err != nil {
+			return err
+		}
+		if err := writeViewBlob(o.viewDir, "after", c.path, c.now, after); err != nil {
+			return err
+		}
+	}
 	if bytes.Equal(before, after) {
 		note := "  Content unchanged (mode change only).\n"
 		if c.before.oid == "" || c.now.oid == "" {
@@ -340,4 +349,23 @@ func (o *reviewObjects) fileDiff(c reviewChange, body *reviewOutput) error {
 	display := bytes.ReplaceAll(out.buf.Bytes(), crlf, marker)
 	_, err = body.Write(display)
 	return err
+}
+
+// writeViewBlob materializes one hash-verified blob for an external diff
+// viewer. Absent sides (added or deleted files) are simply skipped.
+func writeViewBlob(viewDir, side, path string, entry reviewEntry, data []byte) error {
+	if entry.oid == "" {
+		return nil
+	}
+	mode := 0644
+	if entry.mode == "100755" {
+		mode = 0755
+	}
+	if err := os.MkdirAll(filepath.Join(viewDir, side, filepath.Dir(path)), 0700); err != nil {
+		return errors.New("cannot create diff viewer directory")
+	}
+	if err := os.WriteFile(filepath.Join(viewDir, side, path), data, os.FileMode(mode)); err != nil {
+		return errors.New("cannot write diff viewer file")
+	}
+	return nil
 }

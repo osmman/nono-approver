@@ -26,6 +26,7 @@ const (
 type reviewObjects struct {
 	ctx        context.Context
 	dir        string
+	viewDir    string
 	in         io.WriteCloser
 	out        *bufio.Reader
 	total      int

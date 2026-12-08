@@ -28,10 +28,10 @@ const fixtureMessage = "Review fixture\n\nEntire body, first line.\nEntire body,
 func TestMain(m *testing.M) {
 	if os.Getenv("NONO_SIGNER_TEST_CHILD") == "1" {
 		repo, capture := os.Getenv("TEST_CWD"), os.Getenv("TEST_CAPTURE")
-		host := commitreview.Handler(filepath.Dir(capture), func(_ context.Context, prompt approval.Prompt) bool {
+		host := commitreview.Handler(filepath.Dir(capture), approval.DiffViewer{}, func(_ context.Context, prompt approval.Prompt) bool {
 			details := prompt.Details()
-			if !strings.Contains(details, fixtureMessage) || !strings.Contains(details, `"note.txt"`) ||
-				!strings.Contains(details, "+staged text\n") || strings.Contains(details, "unstaged text") {
+			if !strings.Contains(details, fixtureMessage) || !strings.Contains(details, "Changed files (1)") ||
+				!strings.Contains(details, `Added "note.txt"`) || strings.Contains(details, "unstaged text") {
 				fmt.Fprintf(os.Stderr, "unexpected preview: %q\n", details)
 				return false
 			}

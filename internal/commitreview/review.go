@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
@@ -27,7 +28,7 @@ type commitPayload struct {
 // preview renders what Git asked to sign. The commit message and object IDs
 // come from the payload; the file list and diff come from hash-verified objects.
 // recheck confirms the branch and tip did not move while the dialog was open.
-func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, scratchDir, key string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, err error) {
+func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, scratchDir string, viewer review.DiffViewer, key string, payload []byte) (prompt review.Prompt, recheck func(context.Context) error, err error) {
 	parsed, err := parseCommitPayload(payload)
 	if err != nil {
 		return review.Prompt{}, nil, err
@@ -39,16 +40,25 @@ func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, s
 	if parsed.parent != state.tip {
 		return review.Prompt{}, nil, errors.New("commit parent is not the current branch tip (merge, amend or stale commit)")
 	}
-	diff, err := diffFromCommon(ctx, commonDir, scratchDir, parsed.parent, parsed.tree)
+	viewDir := ""
+	if viewer.Before != "" {
+		viewDir = filepath.Dir(viewer.Before)
+	}
+	diff, err := diffFromCommon(ctx, commonDir, scratchDir, parsed.parent, parsed.tree, viewDir)
 	if err != nil {
 		return review.Prompt{}, nil, err
 	}
-	if !utf8.ValidString(diff) {
-		return review.Prompt{}, nil, errors.New("diff is not valid UTF-8")
+	// The diff text proves the commit is completely reviewable and feeds the
+	// external viewer; the dialog shows only the changed-file list. The cut
+	// is safe: list lines are app-generated labels, and diff body lines always
+	// carry a unified-diff prefix, so content cannot forge "\nFile: ".
+	list, _, _ := strings.Cut(diff, "\nFile: ")
+	if !utf8.ValidString(list) {
+		return review.Prompt{}, nil, errors.New("review is not valid UTF-8")
 	}
-	diff = displayMessage(diff)
+	list = displayMessage(list)
 	message := displayMessage(parsed.message)
-	if len(diff) > maxRenderedBytes || len(message) > maxRenderedBytes {
+	if len(list) > maxRenderedBytes || len(message) > maxRenderedBytes {
 		return review.Prompt{}, nil, errors.New("review text exceeds the display limit")
 	}
 	prompt = review.Prompt{
@@ -64,8 +74,11 @@ func preview(ctx context.Context, worktree string, gitDir, commonDir *os.Root, s
 				{Label: "Author", Value: strconv.QuoteToASCII(parsed.author)},
 				{Label: "Committer", Value: strconv.QuoteToASCII(parsed.committer)},
 			}},
-			{Title: "Changes", Text: diff, Diff: true},
+			{Title: "Changes", Text: list},
 		},
+	}
+	if viewDir != "" {
+		prompt.DiffViewer = viewer
 	}
 	return prompt, func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
@@ -185,17 +198,14 @@ func displayOID(value string) string {
 }
 
 // Preserve line breaks for readability; quote controls, format characters,
-// backslashes, and edge whitespace so the display is unambiguous and reversible.
+// and backslashes so the display is unambiguous and reversible. Edge spaces
+// stay literal: the dialog underlines them (details_darwin.go) instead.
 func displayMessage(message string) string {
 	var out strings.Builder
 	for len(message) > 0 {
 		line, rest, newline := strings.Cut(message, "\n")
-		first := len(line) - len(strings.TrimLeft(line, " "))
-		last := len(strings.TrimRight(line, " "))
-		for i, r := range line {
+		for _, r := range line {
 			switch {
-			case r == ' ' && (i < first || i >= last):
-				out.WriteString(`\x20`)
 			case r == '\\':
 				out.WriteString(`\\`)
 			case !unicode.IsPrint(r):

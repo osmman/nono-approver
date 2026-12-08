@@ -51,6 +51,12 @@ var samples = []approval.Prompt{
 	},
 	{
 		Kind: approval.Commit, Summary: `Sign this commit on "main"?`,
+		DiffViewer: approval.DiffViewer{
+			Label:   "Test",
+			Command: []string{"/usr/bin/true", approval.BeforePlaceholder, approval.AfterPlaceholder},
+			Before:  "/nonexistent/before",
+			After:   "/nonexistent/after",
+		},
 		Sections: []approval.Section{
 			{Title: "Commit message", Text: "Update the greeting"},
 			{Title: "Signing details", Fields: []approval.Field{
@@ -61,7 +67,7 @@ var samples = []approval.Prompt{
 				{Label: "Author", Value: `"Sample Developer <sample@example.invalid> 1750000000 +0000"`},
 				{Label: "Committer", Value: `"Sample Developer <sample@example.invalid> 1750000000 +0000"`},
 			}},
-			{Title: "Changes", Diff: true, Text: "Changed files (1)\nModified \"greeting.txt\" (mode 100644 -> 100644)\n\nFile: Modified \"greeting.txt\" (mode 100644 -> 100644)\n--- before\n+++ after\n@@ -1 +1 @@\n-Hello\n+Hello there\n"},
+			{Title: "Changes", Text: "Changed files (1)\nModified \"greeting.txt\" (mode 100644 -> 100644)\n"},
 		},
 	},
 	{

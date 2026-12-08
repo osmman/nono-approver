@@ -32,6 +32,6 @@ AI coding sessions: read [AGENTS.md](AGENTS.md) first.
 
 ## Scope
 
-Network reviews show the host, port, protocol and resolved addresses. Command reviews list the executable and each numbered argument, including empty arguments. Commit reviews show the message, signing details and verified diff. Added and removed lines keep their `+` and `-` markers. [Commit signing review](docs/commit-review.md)
+Network reviews show the host, port, protocol and resolved addresses. Command reviews list the executable and each numbered argument, including empty arguments. Commit reviews show the message, signing details and the changed-file list; the diff opens in a configured external viewer, and edge whitespace in the message is underlined so it cannot hide. [Commit signing review](docs/commit-review.md)
 
 Push reviews show the destination, both branch tips and the full list of outgoing commits before one existing branch advances. [Git push review](docs/push-review.md)

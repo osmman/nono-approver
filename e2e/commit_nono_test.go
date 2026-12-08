@@ -32,6 +32,7 @@ type commitNono struct {
 	mu                      sync.Mutex
 	decide                  func(string) bool
 	asked                   []string
+	viewer                  review.DiffViewer
 }
 
 func newCommitNono(t *testing.T) *commitNono {
@@ -118,10 +119,12 @@ func newCommitNono(t *testing.T) *commitNono {
 		t.Fatal(err)
 	}
 	server := &http.Server{Handler: commitreview.Handler(filepath.Join(dir, ".nono-approver"),
+		review.DiffViewer{Label: "e2e", Command: []string{"/usr/bin/true", review.BeforePlaceholder, review.AfterPlaceholder}},
 		func(_ context.Context, prompt review.Prompt) bool {
 			details := prompt.Details()
 			c.mu.Lock()
 			c.asked = append(c.asked, details)
+			c.viewer = prompt.DiffViewer
 			decide := c.decide
 			c.mu.Unlock()
 			return decide != nil && decide(details)
@@ -304,7 +307,21 @@ func TestCommitReviewNono(t *testing.T) {
 	t.Run("approved commit is signed", func(t *testing.T) {
 		f := c.fixture(t)
 		c.setDecision(func(details string) bool {
-			return strings.Contains(details, "+staged text") && strings.Contains(details, "Reviewed by nono")
+			if !strings.Contains(details, "Changed files (1)") || !strings.Contains(details, `Added "note.txt"`) ||
+				!strings.Contains(details, "Reviewed by nono") {
+				return false
+			}
+			// The viewer trees exist only while the review is open.
+			c.mu.Lock()
+			viewer := c.viewer
+			c.mu.Unlock()
+			if data, err := os.ReadFile(filepath.Join(viewer.After, "note.txt")); err != nil || string(data) != "staged text\n" {
+				t.Errorf("viewer tree content = %q, %v", data, err)
+			}
+			if _, err := os.Stat(filepath.Join(viewer.Before, "note.txt")); !os.IsNotExist(err) {
+				t.Errorf("parent side unexpectedly holds the first-commit file: %v", err)
+			}
+			return true
 		})
 		if out, err := f.commit("Reviewed by nono"); err != nil {
 			t.Fatalf("reviewed commit failed: %v\n%s", err, out)
