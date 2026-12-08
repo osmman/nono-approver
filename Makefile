@@ -17,6 +17,7 @@ app-bundle:
 	go build -trimpath -o "$(APP)/MacOS/nono-approver" .
 	go build -trimpath -o "$(APP)/MacOS/nono-commit-signer" ./cmd/nono-commit-signer
 	cp Info.plist "$(APP)/Info.plist"
+	cp assets/AppIcon.icns "$(APP)/Resources/AppIcon.icns"
 
 dist dist-check:
 	@/bin/sh scripts/dist.sh $@ "$(MAKE)"
