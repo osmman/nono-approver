@@ -459,7 +459,13 @@ func TestRequesterIdentification(t *testing.T) {
 	if os.Getenv("NONO_CAP_FILE") != "" {
 		t.Skip("unix socket connects are blocked inside nono; run on the host")
 	}
-	dir := t.TempDir()
+	// t.TempDir's Test<Name><random>/NNN prefix can exceed macOS's Unix
+	// socket path limit when $TMPDIR is long, so keep the socket path short.
+	dir, err := os.MkdirTemp("", "na")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "approval.sock")
 	l, err := net.Listen("unix", path)
 	if err != nil {
