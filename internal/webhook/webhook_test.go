@@ -490,11 +490,20 @@ func TestRequesterIdentification(t *testing.T) {
 	}
 	client := &http.Client{Transport: transport}
 	defer transport.CloseIdleConnections()
-	resp, err := client.Post("http://unix/", "application/json", strings.NewReader(commandBody("git")))
+	req, err := http.NewRequest(http.MethodPost, "http://unix/", strings.NewReader(commandBody("git")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Nono-Timeout-Secs", "60")
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("approval request status = %d", resp.StatusCode)
+	}
 
 	select {
 	case prompt := <-prompts:
