@@ -15,6 +15,7 @@
     },
     "commands": {
       "git": {
+        "executable": "/usr/bin/git",
         "from": {
           "session": {
             "sandbox": {
