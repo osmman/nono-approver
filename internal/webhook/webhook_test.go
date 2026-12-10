@@ -459,7 +459,13 @@ func TestRequesterIdentification(t *testing.T) {
 	if os.Getenv("NONO_CAP_FILE") != "" {
 		t.Skip("unix socket connects are blocked inside nono; run on the host")
 	}
-	dir := t.TempDir()
+	// t.TempDir's Test<Name><random>/NNN prefix can exceed macOS's Unix
+	// socket path limit when $TMPDIR is long, so keep the socket path short.
+	dir, err := os.MkdirTemp("", "na")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "approval.sock")
 	l, err := net.Listen("unix", path)
 	if err != nil {
@@ -484,11 +490,20 @@ func TestRequesterIdentification(t *testing.T) {
 	}
 	client := &http.Client{Transport: transport}
 	defer transport.CloseIdleConnections()
-	resp, err := client.Post("http://unix/", "application/json", strings.NewReader(commandBody("git")))
+	req, err := http.NewRequest(http.MethodPost, "http://unix/", strings.NewReader(commandBody("git")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Nono-Timeout-Secs", "60")
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("approval request status = %d", resp.StatusCode)
+	}
 
 	select {
 	case prompt := <-prompts:
