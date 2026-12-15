@@ -33,6 +33,9 @@ func (p *presenter) installMenu(extra func(appkit.NSMenu)) {
 		extra(menu)
 	}
 	menu.AddItem(appkit.GetNSMenuItemClass().SeparatorItem())
+	menuAction(menu, "Activity…", "", p.showActivity)
+	menuAction(menu, "About "+p.name, "", p.showAbout)
+	menu.AddItem(appkit.GetNSMenuItemClass().SeparatorItem())
 	p.alertItem = menuAction(menu, "Use notifications", "", p.toggleAlerts)
 	menuAction(menu, "Quit "+p.name, "q", p.quit)
 	p.item.SetMenu(menu)
@@ -42,6 +45,7 @@ func (p *presenter) installMenu(extra func(appkit.NSMenu)) {
 	defer mainMenu.Release()
 	defer appMenu.Release()
 	defer editMenu.Release()
+	menuAction(appMenu, "About "+p.name, "", p.showAbout)
 	menuAction(appMenu, "Quit "+p.name, "q", p.quit)
 	editMenu.AddItemWithTitleActionKeyEquivalent("Copy", objc.Sel("copy:"), "c")
 	editMenu.AddItemWithTitleActionKeyEquivalent("Select All", objc.Sel("selectAll:"), "a")

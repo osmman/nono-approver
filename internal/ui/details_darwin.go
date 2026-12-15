@@ -15,15 +15,15 @@ func setReviewDetails(text appkit.NSTextView, prompt approval.Prompt) {
 	objc.AutoreleasePool(func() {
 		fonts, colors := appkit.GetNSFontClass(), appkit.GetNSColorClass()
 		mono := fonts.MonospacedSystemFontOfSizeWeight(13, appkit.NSFontWeights.Regular)
-		title := fonts.SystemFontOfSizeWeight(14, appkit.NSFontWeights.Bold)
-		label := fonts.SystemFontOfSizeWeight(13, appkit.NSFontWeights.Medium)
+		title := fonts.SystemFontOfSizeWeight(14, appkit.NSFontWeights.Semibold)
+		label := fonts.SystemFontOfSize(13)
 
 		heading := appkit.NewNSMutableParagraphStyle()
 		defer heading.Release()
-		heading.SetParagraphSpacingBefore(12)
-		heading.SetParagraphSpacing(5)
+		heading.SetParagraphSpacingBefore(13)
+		heading.SetParagraphSpacing(9)
 
-		const valueColumn = 144
+		const valueColumn = 152
 		row := appkit.NewNSMutableParagraphStyle()
 		defer row.Release()
 		stop := appkit.NewNSTextTabWithTextAlignmentLocationOptions(appkit.NSTextAlignmentLeft, valueColumn, nil)
@@ -31,13 +31,17 @@ func setReviewDetails(text appkit.NSTextView, prompt approval.Prompt) {
 		row.SetTabStops([]appkit.NSTextTab{stop})
 		row.SetDefaultTabInterval(32)
 		row.SetHeadIndent(valueColumn)
-		row.SetParagraphSpacing(3)
+		row.SetParagraphSpacing(8)
+		row.SetLineSpacing(3)
 
 		body := appkit.NewNSMutableParagraphStyle()
 		defer body.Release()
-		body.SetFirstLineHeadIndent(8)
-		body.SetHeadIndent(8)
 		body.SetLineSpacing(2)
+		notice := appkit.NewNSMutableParagraphStyle()
+		defer notice.Release()
+		notice.SetParagraphSpacingBefore(8)
+		notice.SetParagraphSpacing(8)
+		notice.SetLineSpacing(3)
 
 		font, foreground := appkit.FontAttributeName, appkit.ForegroundColorAttributeName
 		paragraph := appkit.ParagraphStyleAttributeName
@@ -52,6 +56,8 @@ func setReviewDetails(text appkit.NSTextView, prompt approval.Prompt) {
 			whitespaceDetail: detailAttributes(
 				detailAttribute{underline, foundation.GetNSNumberClass().NumberWithInt(int32(appkit.NSUnderlineStyleSingle | appkit.NSUnderlineStylePatternDot))},
 				detailAttribute{underlineColor, colors.SecondaryLabelColor()}),
+			targetDetail: detailAttributes(detailAttribute{font, fonts.MonospacedSystemFontOfSizeWeight(14, appkit.NSFontWeights.Medium)}, detailAttribute{foreground, colors.ControlAccentColor()}),
+			noticeDetail: detailAttributes(detailAttribute{font, fonts.SystemFontOfSize(14)}, detailAttribute{foreground, colors.LabelColor()}, detailAttribute{paragraph, notice}),
 		}
 
 		attributed := foundation.NewNSMutableAttributedStringWithStringAttributes(content, styles[plainDetail])
@@ -92,6 +98,8 @@ const (
 	rowsDetail
 	bodyDetail
 	whitespaceDetail
+	targetDetail
+	noticeDetail
 )
 
 type detailRun struct {
@@ -126,10 +134,76 @@ func (d *detailText) style(from, to uint, style detailStyle) {
 	d.runs = append(d.runs, detailRun{style, foundation.NSRange{Location: from, Length: to - from}})
 }
 
+// Only collapse duplicated destination fields and transport metadata.
+// Keep new fields visible by default, and always show Git and command reviews in full.
+func overview(prompt approval.Prompt) approval.Prompt {
+	if prompt.Target == "" || (prompt.Kind != approval.Network && prompt.Kind != approval.Endpoint) {
+		return prompt
+	}
+	var context, request []approval.Field
+	var credential string
+	for _, s := range prompt.Sections {
+		for _, f := range s.Fields {
+			if f.Label == "Credential route" {
+				credential = f.Value
+			}
+		}
+	}
+	for _, section := range prompt.Sections {
+		for _, f := range section.Fields {
+			switch f.Label {
+			case "Request ID", "Host", "Port", "Method", "Path", "Upstream":
+				continue
+			case "Requester directory":
+				f.Label = "Working folder"
+			case "Resolved addresses":
+				f.Label = "Addresses"
+			case "Credential route":
+				f.Label = "Credential"
+			case "Route":
+				if f.Value == credential {
+					continue
+				}
+			case "Rule":
+				// The default rule repeats the HTTP method and path.
+				if strings.HasPrefix(f.Value, `"endpoint_policy.default[`) {
+					continue
+				}
+			case "Child PID":
+				if f.Value == "0" {
+					continue
+				}
+			}
+			// Omit transport quoting only for unambiguous, printable values.
+			if s := f.Value; len(s) > 2 && s[0] == '"' && s[len(s)-1] == '"' {
+				inside := s[1 : len(s)-1]
+				if strings.TrimSpace(inside) == inside && !strings.ContainsAny(inside, "\\\"") {
+					f.Value = inside
+				}
+			}
+			if section.Title == "Request context" {
+				context = append(context, f)
+			} else {
+				request = append(request, f)
+			}
+		}
+	}
+	prompt.Sections = []approval.Section{{Fields: append(context, request...)}}
+	return prompt
+}
+
 func reviewDetails(prompt approval.Prompt) (string, []detailRun) {
 	// Limit optional attributes independently of the literal text.
 	labels, edgeRuns := 128, 512
 	var d detailText
+	if prompt.Target != "" {
+		start := d.append(reviewDisplayText(prompt.Target) + "\n")
+		d.style(start, d.length, targetDetail)
+	}
+	if prompt.Notice != "" {
+		start := d.append(reviewDisplayText(prompt.Notice) + "\n")
+		d.style(start, d.length, noticeDetail)
+	}
 	for i, section := range prompt.Sections {
 		if section.Title != "" {
 			start := d.append(reviewDisplayText(section.Title) + "\n")

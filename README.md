@@ -2,7 +2,11 @@
 
 A macOS menu-bar app for [nono's approval webhook](https://github.com/nolabs-ai/nono/blob/v0.82.0/docs/protocols/approval-webhook-v1.md). Network, command and endpoint requests appear in a native window. **Allow once** answers only the waiting request. **Deny**, Escape or closing the window refuses it.
 
-For repeated network connections, **Allow for This Run** lets every process in that `nono run` connect to the displayed host and port, and **Deny for This Run** refuses all of them without asking again. nono remembers either answer until its proxy session ends, even if you quit Nono Approver. A separate run asks independently. Commands, endpoint approvals, commit signing and pushes always require an individual approval when reviewed.
+Network reviews start on **Once**. Select **This run** to change the buttons to **Deny for run** and **Allow for run**. The answer covers every process in that nono run for the displayed host and port until the proxy session ends, even if you quit Nono Approver. A separate run asks independently. Commands, endpoint approvals, commit signing and pushes always require an individual approval when reviewed.
+
+The sidebar shows the active request, waiting requests and time remaining. Select a waiting request for a read-only preview, then choose **Back to review** or press Escape to return. Deadlines keep running while you preview. The window follows macOS appearance. **Request details** expands network and endpoint metadata. A network connection has no URL path in the webhook. For GitHub GraphQL, a query and a mutation can look identical. [What endpoint reviews can show](docs/endpoint-review.md)
+
+Open **Activity** from the sidebar or shield menu to see the last 100 decisions since launch. These entries contain time, review type and outcome, without request contents. They record the app's decisions and cannot confirm that an operation succeeded. **About Nono Approver** shows the build and source, with a manual **Check for Updates…** button. It checks GitHub for a stable release. Download and verify updates manually.
 
 GitHub releases bundle the app and its Git signing helper for Apple Silicon and Intel. Verify the ZIP with its Sigstore attestation before opening the ad hoc-signed app. The companion nono pack routes network approvals to the current user's app. [GitHub releases](https://github.com/osmman/nono-approver/releases) · [Installation, verification and pack setup](docs/distribution.md)
 

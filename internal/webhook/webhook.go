@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/osmman/nono-approver/internal/review"
@@ -28,17 +31,25 @@ const (
 // review must honor ctx cancellation; a decision returned after the deadline
 // is discarded.
 func Handler(decide func(context.Context, review.Prompt) review.Decision) http.Handler {
-	h := &handler{review: decide, queue: make(chan *pendingReview, queueCapacity)}
+	return HandlerWithQueue(decide, nil)
+}
+
+// HandlerWithQueue lets a read-only observer display waiting requests. Its
+// cleanup runs once, at dequeue or when the caller stops waiting.
+func HandlerWithQueue(decide func(context.Context, review.Prompt) review.Decision, track func(context.Context, review.Prompt) func()) http.Handler {
+	h := &handler{review: decide, track: track, queue: make(chan *pendingReview, queueCapacity)}
 	go h.run()
 	return h
 }
 
 type handler struct {
+	track  func(context.Context, review.Prompt) func()
 	review func(context.Context, review.Prompt) review.Decision
 	queue  chan *pendingReview
 }
 
 type pendingReview struct {
+	observer chan func()
 	ctx      context.Context
 	deadline time.Time
 	prompt   review.Prompt
@@ -47,6 +58,10 @@ type pendingReview struct {
 
 func (h *handler) run() {
 	for req := range h.queue {
+		if req.observer != nil {
+			untrack := <-req.observer
+			untrack()
+		}
 		if req.ctx.Err() != nil || !time.Now().Before(req.deadline) {
 			continue
 		}
@@ -119,8 +134,18 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeTimeout(w, r)
 		return
 	}
+	if h.track != nil {
+		job.observer = make(chan func(), 1)
+	}
 	select {
 	case h.queue <- job:
+		// Only accepted jobs appear in the sidebar. The worker and caller
+		// race to remove a preview on dequeue or disconnection.
+		if job.observer != nil {
+			untrack := sync.OnceFunc(h.track(ctx, prompt))
+			defer untrack()
+			job.observer <- untrack
+		}
 	default:
 		http.Error(w, "approval queue full", http.StatusServiceUnavailable)
 		return
@@ -294,9 +319,16 @@ func renderRequest(raw json.RawMessage) (review.Prompt, bool, error) {
 			}
 			fields = append(fields, review.Field{Label: "Resolved addresses", Value: strings.Join(addresses, ", ")})
 		}
+		summary := "Connect to " + host + " on port " + port + "?"
+		if hostname.MatchString(*req.Host) {
+			summary = "Connect to " + *req.Host + "?"
+		}
 		return review.Prompt{
-			Kind:    review.Network,
-			Summary: "Connect to " + host + " on port " + port + "?",
+			Kind:        review.Network,
+			Target:      "CONNECT " + displayToken(net.JoinHostPort(*req.Host, port)),
+			NoticeTitle: "The URL path is unavailable",
+			Notice:      "This opens a tunnel to the host and port. One connection can carry several requests.",
+			Summary:     summary,
 			Sections: []review.Section{
 				{Title: "Connection", Fields: fields},
 				{Title: "Request context", Fields: contextFields},
@@ -375,17 +407,52 @@ func renderRequest(raw json.RawMessage) (review.Prompt, bool, error) {
 			}
 			fields = append(fields, review.Field{Label: "Operation", Value: strconv.QuoteToASCII(*req.Operation)})
 		}
-		return review.Prompt{
-			Kind:    review.Endpoint,
-			Summary: "Send " + strconv.QuoteToASCII(*req.Method+" "+*req.Path) + " to " + strconv.QuoteToASCII(*req.Upstream) + "?",
-			Sections: []review.Section{
-				{Title: "Request", Fields: fields},
-				{Title: "Request context", Fields: contextFields},
-			},
-		}, true, nil
+		prompt := endpointDescription(*req.Method, *req.Upstream, *req.Path)
+		prompt.Sections = []review.Section{
+			{Title: "Request", Fields: fields},
+			{Title: "Request context", Fields: contextFields},
+		}
+		return prompt, true, nil
 	default:
 		return review.Prompt{}, false, nil
 	}
+}
+
+var hostname = regexp.MustCompile(`^[a-zA-Z0-9.-]+$`)
+var pullsPath = regexp.MustCompile(`^/repos/([a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+)/pulls$`)
+
+func displayToken(s string) string {
+	quoted := strconv.QuoteToASCII(s)
+	if strings.ContainsAny(quoted[1:len(quoted)-1], " \\") {
+		return quoted
+	}
+	return s
+}
+
+func endpointDescription(method, upstream, path string) review.Prompt {
+	p := review.Prompt{Kind: review.Endpoint}
+	p.Summary = "Send " + strconv.QuoteToASCII(method+" "+path) + " to " + strconv.QuoteToASCII(upstream) + "?"
+	p.Target = displayToken(method) + "  " + displayToken(upstream+path)
+	if !strings.HasPrefix(path, "/") {
+		p.Target = displayToken(method) + "  " + strconv.QuoteToASCII(upstream) + "  " + strconv.QuoteToASCII(path)
+	}
+	p.NoticeTitle = "The request body is unavailable"
+	p.Notice = "You can review the method and destination. Nono does not send the request body."
+	if method == "POST" && (upstream == "https://api.github.com" || upstream == "api.github.com") {
+		resource, _, _ := strings.Cut(path, "?")
+		if resource == "/graphql" {
+			p.Subject = "GitHub GraphQL"
+			p.Summary = "Send a GitHub GraphQL request?"
+			p.NoticeTitle = "This could read or change data"
+			p.Notice = "A search and a request to create a pull request look identical here. Nono does not send the GraphQL operation or body."
+		} else if match := pullsPath.FindStringSubmatch(resource); match != nil {
+			p.Subject = "Create pull request"
+			p.Summary = "Create a pull request in " + match[1] + "?"
+			p.NoticeTitle = "Pull request details are unavailable"
+			p.Notice = "The title, branches and description are in the request body, which nono does not send."
+		}
+	}
+	return p
 }
 
 func writeDecision(w http.ResponseWriter, decision, reason string) {

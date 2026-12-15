@@ -18,7 +18,7 @@ Reads (GET, HEAD) flow without a prompt. Every other method on `api.github.com` 
 
 ## What the window shows
 
-The method, path, upstream origin, the rule that asked (`endpoint_policy.default[POST /repos/o/r/pulls]` or the matched approve rule), the route and credential route, and the request context. **Allow once** forwards that one request. **Deny**, Escape, closing the window or a timeout refuses it. Endpoint approvals are always one-shot: nono treats a session answer as a single request for credential-route policies, so two writes ask twice. Malformed or unknown requests fail closed.
+The window shows the method and destination assembled from the upstream and path supplied by nono, the rule that asked, route, credential route and request context. **Request details** reveals the original fields and request ID. For GitHub, the window labels the REST endpoint for creating a pull request and warns when a GraphQL operation is unknown. **Allow once** forwards that one request. **Deny**, Escape, closing the active review or a timeout refuses it. Endpoint approvals in the app are always one-shot. Malformed or unknown requests fail closed.
 
 Endpoint requests are answered by the `network` approval backends (or `command_policies` backends when the profile declares them), so the same `approval.sock` wiring as network reviews is enough. No profile change beyond the `endpoint_policy` is needed.
 

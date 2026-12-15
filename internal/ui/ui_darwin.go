@@ -18,16 +18,21 @@ var reviewSlot = make(chan struct{}, 1) // Shared by webhook and Git signing req
 type presenter struct {
 	ready, stopped chan struct{}
 	// Everything below belongs to the AppKit thread.
-	app           appkit.NSApplication
-	name          string
-	current       *review
-	window        *reviewWindow
-	item          appkit.NSStatusItem
-	reviewItem    appkit.NSMenuItem
-	alertItem     appkit.NSMenuItem
-	useAlerts     bool
-	alertStatus   notificationAlertStatus
-	notifications *notificationPresenter
+	app            appkit.NSApplication
+	name           string
+	current        *review
+	waiting        []*review
+	history        []activity
+	activityWindow appkit.NSWindow
+	activityText   appkit.NSTextView
+	aboutWindow    appkit.NSWindow
+	window         *reviewWindow
+	item           appkit.NSStatusItem
+	reviewItem     appkit.NSMenuItem
+	alertItem      appkit.NSMenuItem
+	useAlerts      bool
+	alertStatus    notificationAlertStatus
+	notifications  *notificationPresenter
 }
 
 // Run runs the menu bar app on the initial OS thread.
@@ -76,12 +81,22 @@ func (p *presenter) run(name string, extraMenuItems func(appkit.NSMenu)) {
 func Review(ctx context.Context, prompt approval.Prompt) approval.Decision {
 	select {
 	case reviewSlot <- struct{}{}:
-		defer func() { <-reviewSlot }()
-	case <-ctx.Done():
-		return approval.Deny
-	case <-ui.stopped:
-		return approval.Deny
+	default:
+		// A Git review may already hold the shared presentation slot.
+		untrack := Track(ctx, prompt)
+		acquired := false
+		select {
+		case reviewSlot <- struct{}{}:
+			acquired = true
+		case <-ctx.Done():
+		case <-ui.stopped:
+		}
+		untrack()
+		if !acquired {
+			return approval.Deny
+		}
 	}
+	defer func() { <-reviewSlot }()
 	select {
 	case <-ui.ready:
 	case <-ctx.Done():
@@ -137,7 +152,11 @@ func (p *presenter) reveal(id string) {
 	}
 	if p.window == nil {
 		p.notifications.withdraw(r.id)
-		p.window = newReviewWindow(r.prompt, func(choice approval.Decision) { p.finish(r, choice) })
+		p.window = newReviewWindow(p, r.prompt, func(choice approval.Decision) { p.finish(r, choice) })
+		p.refreshQueue()
+		p.tick(r)
+	} else if p.window.preview != nil {
+		p.window.display(r, nil)
 	}
 	p.window.show()
 	appkit.GetNSRunningApplicationClass().CurrentApplication().ActivateWithOptions(appkit.NSApplicationActivateIgnoringOtherApps)
@@ -154,7 +173,9 @@ func (p *presenter) finish(r *review, choice approval.Decision) {
 		p.window = nil
 	}
 	p.updateMenu()
-	r.result <- r.decision(choice, p.stopped)
+	answer := r.decision(choice, p.stopped)
+	p.record(r, answer)
+	r.result <- answer
 }
 
 func (p *presenter) shutdown() {
