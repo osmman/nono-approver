@@ -17,7 +17,10 @@ const uiTestAppName = "Nono Approver UI Tests"
 
 var samples = []approval.Prompt{
 	{
-		Kind: approval.Network, Summary: `Connect to "packages.example.com" on port 443?`,
+		Kind: approval.Network, Summary: "Connect to packages.example.com?",
+		Target:      "CONNECT packages.example.com:443",
+		NoticeTitle: "The URL path is unavailable",
+		Notice:      "This opens a tunnel to the host and port. One connection can carry several requests.",
 		Sections: []approval.Section{
 			{Title: "Connection", Fields: []approval.Field{
 				{Label: "Host", Value: `"packages.example.com"`},
@@ -85,7 +88,11 @@ var samples = []approval.Prompt{
 		},
 	},
 	{
-		Kind: approval.Endpoint, Summary: `Send "POST /repos/osmman/nono-approver/pulls" to "https://api.github.com"?`,
+		Kind: approval.Endpoint, Summary: "Create a pull request in osmman/nono-approver?",
+		Target:      "POST  https://api.github.com/repos/osmman/nono-approver/pulls",
+		Subject:     "Create pull request",
+		NoticeTitle: "Pull request details are unavailable",
+		Notice:      "The title, branches and description are in the request body, which nono does not send.",
 		Sections: []approval.Section{
 			{Title: "Request", Fields: []approval.Field{
 				{Label: "Method", Value: `"POST"`},
@@ -98,6 +105,30 @@ var samples = []approval.Prompt{
 			{Title: "Request context", Fields: []approval.Field{
 				{Label: "Session", Value: `"sample-endpoint"`},
 				{Label: "Request ID", Value: `"req-0106"`},
+				{Label: "Child PID", Value: "0"},
+			}},
+		},
+	},
+	{
+		Kind: approval.Endpoint, Summary: "Send a GitHub GraphQL request?",
+		Target:      "POST  https://api.github.com/graphql",
+		Subject:     "GitHub GraphQL",
+		NoticeTitle: "This could read or change data",
+		Notice:      "A search and a request to create a pull request look identical here. Nono does not send the GraphQL operation or body.",
+		Sections: []approval.Section{
+			{Title: "Request", Fields: []approval.Field{
+				{Label: "Method", Value: `"POST"`},
+				{Label: "Path", Value: `"/graphql"`},
+				{Label: "Upstream", Value: `"https://api.github.com"`},
+				{Label: "Rule", Value: `"endpoint_policy.default[POST /graphql]"`},
+				{Label: "Route", Value: `"github"`},
+				{Label: "Credential route", Value: `"github"`},
+			}},
+			{Title: "Request context", Fields: []approval.Field{
+				{Label: "Requester", Value: `"nono run -- codex (pid 2403)"`},
+				{Label: "Requester directory", Value: `"/work/sample-repository"`},
+				{Label: "Session", Value: `"7e94b1f525a03f95"`},
+				{Label: "Request ID", Value: `"req-0107"`},
 				{Label: "Child PID", Value: "0"},
 			}},
 		},
@@ -120,7 +151,7 @@ func RunUITest(selfTest bool) {
 			dispatch.MainQueue().Async(ui.selfTest)
 			return
 		}
-		names := []string{"Try network request…", "Try command request…", "Try commit review…", "Try push review…", "Try endpoint request…"}
+		names := []string{"Try network request…", "Try command request…", "Try commit review…", "Try push review…", "Try endpoint request…", "Try GitHub GraphQL…"}
 		for i, prompt := range samples {
 			menuAction(menu, names[i], "", func() {
 				go func() {

@@ -3,12 +3,28 @@ package ui
 import (
 	"context"
 	"testing"
+	"time"
 
 	approval "github.com/osmman/nono-approver/internal/review"
 	"github.com/tmc/apple/appkit"
 	"github.com/tmc/apple/corefoundation"
 	"github.com/tmc/apple/objc"
 )
+
+func TestActivityBoundedAndExpired(t *testing.T) {
+	p := &presenter{}
+	r := &review{ctx: context.Background(), prompt: approval.Prompt{Kind: approval.Network, Summary: "private"}}
+	for range 101 {
+		p.record(r, approval.AllowForRun)
+	}
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	r.ctx = expired
+	p.record(r, approval.Deny)
+	if len(p.history) != 100 || p.history[0].outcome != "Allowed for run" || p.history[99].outcome != "Timed out" {
+		t.Fatal("unexpected activity history")
+	}
+}
 
 func TestReturnCannotActivateAllow(t *testing.T) {
 	objc.AutoreleasePool(func() {

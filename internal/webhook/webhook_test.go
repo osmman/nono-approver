@@ -318,6 +318,66 @@ func TestNullConsumedFieldsAreMalformed(t *testing.T) {
 	}
 }
 
+func TestEndpointDescription(t *testing.T) {
+	const github = "https://api.github.com"
+	for _, tc := range []struct{ method, upstream, path, summary, notice string }{
+		{"POST", github, "/graphql", "Send a GitHub GraphQL request?", "could read or change"},
+		{"POST", "api.github.com", "/graphql?test=1", "Send a GitHub GraphQL request?", "GraphQL operation"},
+		{"POST", github, "/repos/acme/tools/pulls", "Create a pull request in acme/tools?", "branches"},
+		{"GET", github, "/repos/acme/tools/pulls", "Send ", "body is unavailable"},
+		{"POST", github + ".example", "/graphql", "Send ", "body is unavailable"},
+		{"POST", github, "/repos/acme/tools/pulls/1", "Send ", "body is unavailable"},
+	} {
+		p := endpointDescription(tc.method, tc.upstream, tc.path)
+		title, target, note := p.Summary, p.Target, p.NoticeTitle+" "+p.Notice
+		if !strings.HasPrefix(title, tc.summary) || !strings.Contains(note, tc.notice) || target != tc.method+"  "+tc.upstream+tc.path {
+			t.Errorf("unexpected endpoint %q %q %q", title, target, note)
+		}
+	}
+	target := endpointDescription("POST\n", github, "/test\u202e").Target
+	if strings.ContainsAny(target, "\n\u202e") || !strings.Contains(target, `\u202e`) {
+		t.Fatalf("unescaped target %q", target)
+	}
+}
+
+func TestQueueObserverRemovesCanceledRequestBeforeDequeue(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	tracked := make(chan string, 2)
+	removed := make(chan string, 4)
+	h := HandlerWithQueue(func(ctx context.Context, p review.Prompt) review.Decision {
+		if p.Summary != `Run "first"?` {
+			t.Error("canceled request reached review")
+			return review.Deny
+		}
+		close(started)
+		<-release
+		return review.AllowOnce
+	}, func(_ context.Context, p review.Prompt) func() {
+		tracked <- p.Summary
+		return func() { removed <- p.Summary }
+	})
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- serve(h, commandBody("first"), "30") }()
+	<-started
+	if <-tracked != `Run "first"?` || <-removed != `Run "first"?` {
+		t.Error("active request remained queued")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	waiting := make(chan struct{})
+	go func() { serveContext(h, ctx, commandBody("second"), "30"); close(waiting) }()
+	if <-tracked != `Run "second"?` {
+		t.Error("wrong preview")
+	}
+	cancel()
+	<-waiting
+	if len(removed) != 1 || <-removed != `Run "second"?` {
+		t.Error("canceled request still waiting")
+	}
+	close(release)
+	assertDecision(t, <-done, "granted")
+}
+
 func TestPerRequestDecisionIsolation(t *testing.T) {
 	firstEntered := make(chan struct{})
 	releaseFirst := make(chan struct{})

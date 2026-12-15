@@ -26,10 +26,14 @@ const (
 
 // Prompt holds the validated display content for one approval request.
 type Prompt struct {
-	Kind       Kind
-	Summary    string
-	Sections   []Section
-	DiffViewer DiffViewer
+	Kind        Kind
+	Summary     string
+	Subject     string // Short action name for the queue, when known.
+	Target      string // Escaped destination for the review window.
+	NoticeTitle string
+	Notice      string // Scope or missing information relevant to the decision.
+	Sections    []Section
+	DiffViewer  DiffViewer
 }
 
 // DiffViewer names an external tool that can display the file changes of a

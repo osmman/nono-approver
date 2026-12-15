@@ -96,7 +96,7 @@ func run() error {
 			_ = os.RemoveAll(dir)
 		}
 	}
-	defer serve(l, webhook.Handler(ui.Review), webhook.ConnContext).Close()
+	defer serve(l, webhook.HandlerWithQueue(ui.Review, ui.Track), webhook.ConnContext).Close()
 	defer serve(cl, commitreview.Handler(privateDir, viewer, reviewOnce), nil).Close()
 	defer serve(pl, pushreview.Handler(filepath.Dir(pl.Addr().String()), reviewOnce), nil).Close()
 	ui.Run()

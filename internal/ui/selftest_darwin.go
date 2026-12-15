@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	approval "github.com/osmman/nono-approver/internal/review"
@@ -74,6 +75,7 @@ func (p *presenter) testPackagedReview() error {
 	stale := &review{ctx: staleCtx, prompt: samples[0], id: rand.Text(), result: make(chan approval.Decision, 1)}
 	active := &review{ctx: activeCtx, prompt: samples[1], id: rand.Text(), result: make(chan approval.Decision, 1)}
 	err := onMain(func() error {
+
 		if id := foundation.GetBundleClass().MainBundle().BundleIdentifier(); id != "io.github.osmman.nono-approver.uitest" {
 			return fmt.Errorf("unexpected application bundle %q", id)
 		}
@@ -119,10 +121,13 @@ func (p *presenter) testPackagedReview() error {
 		})
 	}
 	fmt.Println("PASS native notification response, dismiss, expiry, session isolation")
+	if err := p.testInbox(active); err != nil {
+		return err
+	}
 	if !onMain(func() bool {
 		text := appkit.NSTextViewFromID(p.window.window.InitialFirstResponder().GetID())
 		want, _ := reviewDetails(active.prompt)
-		return p.window.allowForRun.ID == 0 && p.window.denyForRun.ID == 0 && text.IsSelectable() && !text.IsEditable() && text.AttributedString().String() == want
+		return p.window.scope.ID == 0 && text.IsSelectable() && !text.IsEditable() && text.AttributedString().String() == want
 	}) {
 		return fmt.Errorf("command review did not present the complete selectable request with only single approval")
 	}
@@ -152,9 +157,11 @@ func (p *presenter) testPackagedReview() error {
 			return true
 		}},
 		{"Allow once", 3, approval.AllowOnce, func(w *reviewWindow) bool { return w.sendSpace(w.allow) }},
-		{"Allow for This Run", 0, approval.AllowForRun, func(w *reviewWindow) bool { return w.sendSpace(w.allowForRun) }},
-		{"Deny for This Run", 0, approval.DenyForRun, func(w *reviewWindow) bool { return w.sendSpace(w.denyForRun) }},
+		{"Allow for run", 0, approval.AllowForRun, func(w *reviewWindow) bool { return w.sendSpace(w.allow) }},
+		{"Deny for run", 0, approval.DenyForRun, func(w *reviewWindow) bool { return w.sendSpace(w.deny) }},
+		{"Escape with This run selected", 0, approval.Deny, func(w *reviewWindow) bool { return w.sendEscape() }},
 		{"Escape", 4, approval.Deny, func(w *reviewWindow) bool { return w.sendEscape() }},
+		{"GraphQL", 5, approval.Deny, func(w *reviewWindow) bool { return w.sendEscape() }},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		result := make(chan approval.Decision, 1)
@@ -166,10 +173,20 @@ func (p *presenter) testPackagedReview() error {
 					return false
 				}
 				text := appkit.NSTextViewFromID(p.window.window.InitialFirstResponder().GetID())
-				want, _ := reviewDetails(prompt)
+				display := overview(prompt)
+				if prompt.Target != "" {
+					method, destination, _ := strings.Cut(prompt.Target, " ")
+					if p.window.banner.method.StringValue() != method || p.window.banner.destination.StringValue() != strings.TrimSpace(destination) {
+						return false
+					}
+				}
+				if prompt.Target != "" && (p.window.banner.view.IsHidden() || p.window.banner.message.StringValue() != prompt.Notice) {
+					return false
+				}
+				display.Target, display.Notice = "", ""
+				want, _ := reviewDetails(display)
 				return text.AttributedString().String() == want &&
-					(p.window.allowForRun.ID != 0) == (prompt.Kind == approval.Network) &&
-					(p.window.denyForRun.ID != 0) == (prompt.Kind == approval.Network) &&
+					(p.window.scope.ID != 0) == (prompt.Kind == approval.Network) &&
 					(p.window.openViewer.ID != 0) == (len(prompt.DiffViewer.Command) != 0)
 			}) {
 			cancel()
@@ -181,19 +198,26 @@ func (p *presenter) testPackagedReview() error {
 				if w == nil {
 					return false
 				}
-				w.window.SetContentSize(w.window.ContentMinSize())
-				w.window.ContentView().LayoutSubtreeIfNeeded()
-				if w.allowForRun.Title() != "Allow for This Run" || w.denyForRun.Title() != "Deny for This Run" {
+				if w.scope.SelectedSegment() != 0 || w.allow.Title() != "Allow once" || w.deny.Title() != "Deny" {
 					return false
 				}
-				for _, button := range []appkit.NSButton{w.allowForRun, w.denyForRun} {
+				w.scope.SetSelectedSegment(1)
+				w.scope.SendActionTo(w.scope.Action(), w.scope.Target())
+				w.window.SetAppearance(appkit.NewNSAppearanceNamed(appkit.NSAppearanceNames.DarkAqua))
+
+				w.window.SetContentSize(w.window.ContentMinSize())
+				w.window.ContentView().LayoutSubtreeIfNeeded()
+
+				if w.allow.Title() != "Allow for run" || w.deny.Title() != "Deny for run" {
+					return false
+				}
+				for _, button := range []appkit.NSButton{w.allow, w.deny} {
 					frame := button.Frame()
-					if frame.Size.Width+1 < button.IntrinsicContentSize().Width ||
-						frame.Origin.X+frame.Size.Width >= w.allow.Frame().Origin.X {
+					if frame.Size.Width+1 < button.IntrinsicContentSize().Width {
 						return false
 					}
 				}
-				return true
+				return w.scope.Frame().Origin.X+w.scope.Frame().Size.Width < w.deny.Frame().Origin.X
 			}) {
 				cancel()
 				return fmt.Errorf("network approval actions do not fit at minimum window size")
@@ -261,16 +285,81 @@ func (p *presenter) checkApprovalKeys(active *review) error {
 			if active == nil || p.current != active || p.window == nil {
 				return false
 			}
-			button := p.window.allow
-			if active.prompt.Kind == approval.Network {
-				button = p.window.allowForRun
-			}
-			return key.send(p.window, button)
+			return key.send(p.window, p.window.allow)
 		}) || !waitFor(p.keysDrained) || !onMain(func() bool { return p.current == active && len(active.result) == 0 }) {
 			return fmt.Errorf("%s resolved a review with an Allow button focused or could not be tested", key.name)
 		}
 	}
 	return nil
+}
+
+func (p *presenter) testInbox(active *review) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stop := Track(ctx, samples[0])
+	if err := onMain(func() error {
+		w := p.window
+		if len(p.waiting) != 1 || len(w.sidebar.times) != 1 {
+			return fmt.Errorf("missing queued review")
+		}
+		w.window.SetContentSize(w.window.ContentMinSize())
+		w.window.ContentView().LayoutSubtreeIfNeeded()
+		visible := w.sidebar.scroll.DocumentVisibleRect()
+		first := w.sidebar.times[0].Frame()
+		if first.Origin.Y < visible.Origin.Y || first.Origin.Y+first.Size.Height > visible.Origin.Y+visible.Size.Height {
+			return fmt.Errorf("first queued request was clipped after resize")
+		}
+		w.display(active, p.waiting[0])
+		w.details.PerformClick(nil)
+		expanded := samples[0]
+		expanded.Target, expanded.Notice = "", ""
+		want, _ := reviewDetails(expanded)
+		if w.text.AttributedString().String() != want {
+			return fmt.Errorf("expanded details omitted network fields")
+		}
+		if !w.allow.IsHidden() || !w.deny.IsHidden() || w.back.IsHidden() || w.summary.StringValue() != samples[0].Summary {
+			return fmt.Errorf("waiting preview has actions or wrong summary")
+		}
+		for _, name := range []appkit.NSAppearanceName{appkit.NSAppearanceNames.Aqua, appkit.NSAppearanceNames.DarkAqua} {
+			w.window.SetAppearance(appkit.NewNSAppearanceNamed(name))
+
+			w.window.ContentView().LayoutSubtreeIfNeeded()
+			if w.text.EffectiveAppearance().Name() != name {
+				return fmt.Errorf("review did not inherit %s", name)
+			}
+		}
+		w.window.SetAppearance(nil)
+		if !w.sendEscape() {
+			return fmt.Errorf("could not exit preview")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !waitFor(func() bool {
+		return p.current == active && p.window != nil && p.window.preview == nil && len(active.result) == 0
+	}) {
+		return fmt.Errorf("Escape in preview changed active decision")
+	}
+	stop()
+	return onMain(func() error {
+		if len(p.waiting) != 0 || p.window.allow.IsHidden() {
+			return fmt.Errorf("did not restore active review")
+		}
+		p.showAbout()
+		if bundleValue("CFBundleShortVersionString") == "unknown" || !p.aboutWindow.IsVisible() {
+			return fmt.Errorf("missing About metadata")
+		}
+		p.aboutWindow.Close()
+		p.showActivity()
+		if !p.activityWindow.IsVisible() || len(p.history) == 0 {
+			return fmt.Errorf("missing activity")
+		}
+		p.activityWindow.Close()
+		p.window.show()
+		fmt.Println("PASS queue preview, light and dark appearance, About and Activity")
+		return nil
+	})
 }
 
 func hasDecision(result <-chan approval.Decision, want approval.Decision) bool {
