@@ -407,11 +407,14 @@ func renderRequest(raw json.RawMessage) (review.Prompt, bool, error) {
 			}
 			fields = append(fields, review.Field{Label: "Operation", Value: strconv.QuoteToASCII(*req.Operation)})
 		}
-		prompt := endpointDescription(*req.Method, *req.Upstream, *req.Path)
-		prompt.Sections = []review.Section{
-			{Title: "Request", Fields: fields},
-			{Title: "Request context", Fields: contextFields},
-		}
+		// The pack gives each selected context a kubeN credential route.
+		// Paths such as /api/v1/events also occur on unrelated services.
+		kubernetes := req.CredentialRoute != nil && *req.CredentialRoute == *req.RouteID && kubeRoute.MatchString(*req.RouteID)
+		prompt := endpointDescription(*req.Method, *req.Upstream, *req.Path, kubernetes)
+		prompt.Sections = append(prompt.Sections,
+			review.Section{Title: "Request", Fields: fields},
+			review.Section{Title: "Request context", Fields: contextFields},
+		)
 		return prompt, true, nil
 	default:
 		return review.Prompt{}, false, nil
@@ -429,7 +432,7 @@ func displayToken(s string) string {
 	return s
 }
 
-func endpointDescription(method, upstream, path string) review.Prompt {
+func endpointDescription(method, upstream, path string, kubernetes bool) review.Prompt {
 	p := review.Prompt{Kind: review.Endpoint}
 	p.Summary = "Send " + strconv.QuoteToASCII(method+" "+path) + " to " + strconv.QuoteToASCII(upstream) + "?"
 	p.Target = displayToken(method) + "  " + displayToken(upstream+path)
@@ -438,8 +441,8 @@ func endpointDescription(method, upstream, path string) review.Prompt {
 	}
 	p.NoticeTitle = "The request body is unavailable"
 	p.Notice = "You can review the method and destination. Nono does not send the request body."
+	resource, _, _ := strings.Cut(path, "?")
 	if method == "POST" && (upstream == "https://api.github.com" || upstream == "api.github.com") {
-		resource, _, _ := strings.Cut(path, "?")
 		if resource == "/graphql" {
 			p.Subject = "GitHub GraphQL"
 			p.Summary = "Send a GitHub GraphQL request?"
@@ -450,6 +453,10 @@ func endpointDescription(method, upstream, path string) review.Prompt {
 			p.Summary = "Create a pull request in " + match[1] + "?"
 			p.NoticeTitle = "Pull request details are unavailable"
 			p.Notice = "The title, branches and description are in the request body, which nono does not send."
+		}
+	} else if kubernetes && clusterURL.MatchString(upstream) {
+		if target, ok := parseKubernetesPath(resource); ok {
+			target.describe(&p, method, upstream, path)
 		}
 	}
 	return p

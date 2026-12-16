@@ -29,6 +29,7 @@ type Prompt struct {
 	Kind        Kind
 	Summary     string
 	Subject     string // Short action name for the queue, when known.
+	QueueScope  string // Optional destination context for otherwise identical actions.
 	Target      string // Escaped destination for the review window.
 	NoticeTitle string
 	Notice      string // Scope or missing information relevant to the decision.

@@ -162,6 +162,11 @@ func (p *presenter) testPackagedReview() error {
 		{"Escape with This run selected", 0, approval.Deny, func(w *reviewWindow) bool { return w.sendEscape() }},
 		{"Escape", 4, approval.Deny, func(w *reviewWindow) bool { return w.sendEscape() }},
 		{"GraphQL", 5, approval.Deny, func(w *reviewWindow) bool { return w.sendEscape() }},
+		{"Kubernetes", 6, approval.AllowOnce, func(w *reviewWindow) bool {
+			return strings.HasSuffix(w.sidebar.current.StringValue(), samples[6].QueueScope) &&
+				strings.HasPrefix(w.text.AttributedString().String(), "Namespace\tteam-dev\nResource\twidgets\nName\tsample\nAPI version\texample.test/v1beta1\nQuery\ttimeout=6s\n") &&
+				w.allow.Title() == "Allow once" && w.deny.Title() == "Deny" && w.sendSpace(w.allow)
+		}},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		result := make(chan approval.Decision, 1)
@@ -297,10 +302,14 @@ func (p *presenter) testInbox(active *review) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	stop := Track(ctx, samples[0])
+	stopKubernetes := Track(ctx, samples[6])
 	if err := onMain(func() error {
 		w := p.window
-		if len(p.waiting) != 1 || len(w.sidebar.times) != 1 {
+		if len(p.waiting) != 2 || len(w.sidebar.times) != 2 {
 			return fmt.Errorf("missing queued review")
+		}
+		if !strings.HasSuffix(w.sidebar.times[1].StringValue(), samples[6].QueueScope) || w.sidebar.times[1].ToolTip() != samples[6].QueueScope {
+			return fmt.Errorf("queued review lost the namespace or cluster")
 		}
 		w.window.SetContentSize(w.window.ContentMinSize())
 		w.window.ContentView().LayoutSubtreeIfNeeded()
@@ -342,6 +351,7 @@ func (p *presenter) testInbox(active *review) error {
 		return fmt.Errorf("Escape in preview changed active decision")
 	}
 	stop()
+	stopKubernetes()
 	return onMain(func() error {
 		if len(p.waiting) != 0 || p.window.allow.IsHidden() {
 			return fmt.Errorf("did not restore active review")

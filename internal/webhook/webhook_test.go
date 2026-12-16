@@ -318,8 +318,81 @@ func TestNullConsumedFieldsAreMalformed(t *testing.T) {
 	}
 }
 
+func TestKubernetesReview(t *testing.T) {
+	const server = "https://api.temp-42.example.test:6443"
+	for _, tc := range []struct{ method, path, subject, version, namespace, notice string }{
+		{"POST", "/apis/batch/v1/namespaces/dev/jobs", "Create jobs", "batch/v1", "dev", "Object details"},
+		{"PUT", "/api/v1/namespaces/dev/configmaps/settings", "Update configmaps/settings", "v1", "dev", "request body"},
+		{"PATCH", "/apis/example.test/v1beta1/namespaces/team-dev/widgets/sample?timeout=6s", "Patch widgets/sample", "example.test/v1beta1", "team-dev", "request body"},
+		{"PATCH", "/apis/apps/v1/namespaces/dev/deployments/operator.v2/scale?timeout=6s", "Scale deployments/operator.v2/scale", "apps/v1", "dev", "replica count"},
+		{"PUT", "/apis/apps/v1/namespaces/dev/statefulsets/db/scale", "Scale statefulsets/db/scale", "apps/v1", "dev", "replica count"},
+		{"GET", "/api/v1/namespaces/dev/pods/build/log?follow=true", "Access pods/build/log", "v1", "dev", "stream"},
+		{"GET", "/api/v1/namespaces/dev/pods/build/exec", "Access pods/build/exec", "v1", "dev", "interactive"},
+		{"PATCH", "/apis/example.test/stable/namespaces/dev/widgets/demo/status", "Patch widgets/demo/status", "example.test/stable", "dev", "request body"},
+		{"GET", "/apis/route.openshift.io/v1/namespaces/dev/routes", "Read routes", "route.openshift.io/v1", "dev", "stream"},
+		{"POST", "/api/v1/namespaces/dev/pods/build/eviction", "Invoke pods/build/eviction", "v1", "dev", "request body"},
+		{"DELETE", "/api/v1/namespaces/dev/pods/build", "Delete pods/build", "v1", "dev", "Deletion"},
+		{"DELETE", "/api/v1/namespaces/dev/pods", "Delete collection pods", "v1", "dev", "multiple objects"},
+		{"DELETE", "/api/v1/namespaces/dev", "Delete namespaces/dev", "v1", "(none in path)", "Deletion"},
+		{"PUT", "/api/v1/namespaces/dev/finalize", "Update namespaces/dev/finalize", "v1", "(none in path)", "request body"},
+		{"PATCH", "/api/v1/nodes/worker", "Patch nodes/worker", "v1", "(none in path)", "request body"},
+		{"GET", "/apis/rbac.authorization.k8s.io/v1/clusterroles", "Read clusterroles", "rbac.authorization.k8s.io/v1", "(none in path)", "stream"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			body := endpointBody(fmt.Sprintf(`"route_id":"kube1","credential_route":"kube1","upstream":%q,"method":%q,"path":%q,"rule_label":"review"`, server, tc.method, tc.path))
+			h := Handler(func(_ context.Context, p review.Prompt) review.Decision {
+				if p.Kind != review.Endpoint || p.Subject != tc.subject ||
+					p.QueueScope != tc.namespace+" @ api.temp-42.example.test:6443" ||
+					p.Summary != "Kubernetes · "+tc.subject || p.Target != tc.method+"  "+server ||
+					!strings.Contains(p.NoticeTitle+" "+p.Notice, tc.notice) {
+					t.Errorf("unexpected Kubernetes review: %+v", p)
+				}
+				details := p.Details()
+				if len(p.Sections) != 3 || p.Sections[0].Title != "Kubernetes" || p.Sections[2].Title != "Request context" ||
+					!strings.Contains(details, "Namespace: "+tc.namespace+"\n") || !strings.Contains(details, "API version: "+tc.version+"\n") ||
+					!strings.Contains(details, `Path: "`+tc.path+`"`) {
+					t.Errorf("unexpected details: %s", details)
+				}
+				if _, query, ok := strings.Cut(tc.path, "?"); ok && !strings.Contains(details, `Query: "`+query+`"`) {
+					t.Errorf("missing query: %s", details)
+				}
+				return review.AllowOnce
+			})
+			assertDecision(t, serve(h, body, "30"), "granted")
+		})
+	}
+}
+
+func TestKubernetesRouteSelection(t *testing.T) {
+	for _, tc := range []struct {
+		route, credential string
+		kubernetes        bool
+	}{
+		{"kube0", `"kube0"`, true},
+		{"kube12", `"kube12"`, true},
+		{"monitoring", `"monitoring"`, false},
+		{"kube1-other", `"kube1-other"`, false},
+		{"kube1", `"kube2"`, false},
+		{"kube1", "null", false},
+	} {
+		body := endpointBody(fmt.Sprintf(`"route_id":%q,"credential_route":%s,"upstream":"https://api.test","method":"POST","path":"/api/v1/events","rule_label":"review"`, tc.route, tc.credential))
+		h := Handler(func(_ context.Context, p review.Prompt) review.Decision {
+			if tc.kubernetes {
+				if p.Subject != "Create events" || p.QueueScope != "(none in path) @ api.test" {
+					t.Errorf("missing Kubernetes review for %s: %+v", tc.route, p)
+				}
+			} else if p.Subject != "" || p.QueueScope != "" || p.Target != "POST  https://api.test/api/v1/events" {
+				t.Errorf("expected generic review for %s: %+v", tc.route, p)
+			}
+			return review.AllowOnce
+		})
+		assertDecision(t, serve(h, body, "30"), "granted")
+	}
+}
+
 func TestEndpointDescription(t *testing.T) {
 	const github = "https://api.github.com"
+	const scale = "/apis/apps/v1/namespaces/dev/deployments/operator/scale"
 	for _, tc := range []struct{ method, upstream, path, summary, notice string }{
 		{"POST", github, "/graphql", "Send a GitHub GraphQL request?", "could read or change"},
 		{"POST", "api.github.com", "/graphql?test=1", "Send a GitHub GraphQL request?", "GraphQL operation"},
@@ -327,14 +400,22 @@ func TestEndpointDescription(t *testing.T) {
 		{"GET", github, "/repos/acme/tools/pulls", "Send ", "body is unavailable"},
 		{"POST", github + ".example", "/graphql", "Send ", "body is unavailable"},
 		{"POST", github, "/repos/acme/tools/pulls/1", "Send ", "body is unavailable"},
+		{"GET", "https://api.test", "/apis/apps/v1", "Send ", "body is unavailable"},
+		{"PATCH", "https://api.test", "/api/v1/namespaces/dev/pods", "Send ", "body is unavailable"},
+		{"POST", "https://api.test", "/api/v1/namespaces/dev/pods/one", "Send ", "body is unavailable"},
+		{"TRACE", "https://api.test", scale, "Send ", "body is unavailable"},
+		{"PATCH", "https://api.test", scale + "/extra", "Send ", "body is unavailable"},
+		{"PUT", "https://api.test", strings.Replace(scale, "operator", "a%2fb", 1), "Send ", "body is unavailable"},
+		{"PUT", "https://api.test", strings.Replace(scale, "dev", "..", 1), "Send ", "body is unavailable"},
+		{"PATCH", "https://api.test/prefix", scale, "Send ", "body is unavailable"},
 	} {
-		p := endpointDescription(tc.method, tc.upstream, tc.path)
+		p := endpointDescription(tc.method, tc.upstream, tc.path, tc.upstream == "https://api.test" || tc.upstream == "https://api.test/prefix")
 		title, target, note := p.Summary, p.Target, p.NoticeTitle+" "+p.Notice
 		if !strings.HasPrefix(title, tc.summary) || !strings.Contains(note, tc.notice) || target != tc.method+"  "+tc.upstream+tc.path {
 			t.Errorf("unexpected endpoint %q %q %q", title, target, note)
 		}
 	}
-	target := endpointDescription("POST\n", github, "/test\u202e").Target
+	target := endpointDescription("POST\n", github, "/test\u202e", false).Target
 	if strings.ContainsAny(target, "\n\u202e") || !strings.Contains(target, `\u202e`) {
 		t.Fatalf("unescaped target %q", target)
 	}
