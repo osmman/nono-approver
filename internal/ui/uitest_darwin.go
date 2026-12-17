@@ -133,6 +133,36 @@ var samples = []approval.Prompt{
 			}},
 		},
 	},
+	{
+		Kind: approval.Endpoint, Summary: "Kubernetes · Patch widgets/sample",
+		Target:      "PATCH  https://api.temp-42.example.test:6443",
+		Subject:     "Patch widgets/sample",
+		QueueScope:  "team-dev @ api.temp-42.example.test:6443",
+		NoticeTitle: "The request body is unavailable",
+		Notice:      "You can review the method and destination. Nono does not send the request body.",
+		Sections: []approval.Section{
+			{Title: "Kubernetes", Fields: []approval.Field{
+				{Label: "Namespace", Value: "team-dev"},
+				{Label: "Resource", Value: "widgets"},
+				{Label: "Name", Value: "sample"},
+				{Label: "API version", Value: "example.test/v1beta1"},
+				{Label: "Query", Value: `"timeout=6s"`},
+			}},
+			{Title: "Request", Fields: []approval.Field{
+				{Label: "Method", Value: `"PATCH"`},
+				{Label: "Path", Value: `"/apis/example.test/v1beta1/namespaces/team-dev/widgets/sample?timeout=6s"`},
+				{Label: "Upstream", Value: `"https://api.temp-42.example.test:6443"`},
+				{Label: "Rule", Value: `"endpoint_policy.approve[PATCH /apis/example.test/v1beta1/namespaces/team-dev/widgets/sample]"`},
+				{Label: "Route", Value: `"kube1"`},
+				{Label: "Credential route", Value: `"kube1"`},
+			}},
+			{Title: "Request context", Fields: []approval.Field{
+				{Label: "Session", Value: `"sample-kubernetes"`},
+				{Label: "Request ID", Value: `"req-0108"`},
+				{Label: "Child PID", Value: "0"},
+			}},
+		},
+	},
 }
 
 // RunUITest exercises the production presenter with a distinct test bundle.
@@ -151,7 +181,7 @@ func RunUITest(selfTest bool) {
 			dispatch.MainQueue().Async(ui.selfTest)
 			return
 		}
-		names := []string{"Try network request…", "Try command request…", "Try commit review…", "Try push review…", "Try endpoint request…", "Try GitHub GraphQL…"}
+		names := []string{"Try network request…", "Try command request…", "Try commit review…", "Try push review…", "Try endpoint request…", "Try GitHub GraphQL…", "Try Kubernetes request…"}
 		for i, prompt := range samples {
 			menuAction(menu, names[i], "", func() {
 				go func() {

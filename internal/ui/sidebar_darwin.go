@@ -84,7 +84,7 @@ func caption(parent appkit.INSView, title string, frame corefoundation.CGRect) a
 	return label
 }
 
-func navButton(parent appkit.INSView, title string, image appkit.INSImage, y corefoundation.CGFloat, mask appkit.NSAutoresizingMaskOptions, action func()) {
+func navButton(parent appkit.INSView, title, scope string, image appkit.INSImage, y corefoundation.CGFloat, mask appkit.NSAutoresizingMaskOptions, action func()) {
 	icon := appkit.NewNSImageViewWithImage(image)
 	icon.SetFrame(rect(20, y+4, 19, 19))
 	icon.SetContentTintColor(appkit.GetNSColorClass().SystemIndigoColor())
@@ -95,6 +95,9 @@ func navButton(parent appkit.INSView, title string, image appkit.INSImage, y cor
 	label.SetFont(appkit.GetNSFontClass().SystemFontOfSizeWeight(13, appkit.NSFontWeights.Medium))
 	label.SetTextColor(appkit.GetNSColorClass().LabelColor())
 	label.SetAccessibilityElement(false)
+	if scope != "" {
+		title += " · " + scope
+	}
 	b := appkit.NewNSButtonWithTitleTargetAction(title, nil, 0)
 	b.SetTransparent(true)
 	b.SetFrame(rect(14, y, sidebarWidth-30, 28))
@@ -142,13 +145,14 @@ func (w *reviewWindow) installSidebar(p *presenter, height corefoundation.CGFloa
 	highlight := roundedBackground(side, rect(10, height-142, sidebarWidth-20, 56), 10, appkit.GetNSColorClass().SystemIndigoColor().ColorWithAlphaComponent(0.12))
 	highlight.SetAutoresizingMask(appkit.NSViewMinYMargin)
 	active := p.current
-	navButton(side, rowName(active.prompt), reviewIcon(active.prompt.Kind), height-118, appkit.NSViewMinYMargin, func() {
+	navButton(side, rowName(active.prompt), active.prompt.QueueScope, reviewIcon(active.prompt.Kind), height-118, appkit.NSViewMinYMargin, func() {
 		if w.window.ID != 0 {
 			w.display(active, nil)
 		}
 	})
 
 	w.sidebar.current = caption(side, "", rect(48, height-136, 164, 18))
+	w.sidebar.current.SetToolTip(active.prompt.QueueScope)
 	w.sidebar.count = caption(side, "Waiting", rect(20, height-182, 180, 18))
 	scroll := appkit.NewNSScrollViewWithFrame(rect(0, 94, sidebarWidth, height-283))
 	defer scroll.Release()
@@ -163,8 +167,8 @@ func (w *reviewWindow) installSidebar(p *presenter, height corefoundation.CGFloa
 	line.SetBoxType(appkit.NSBoxSeparator)
 	line.SetFrame(rect(16, 90, sidebarWidth-32, 1))
 	side.AddSubview(line)
-	navButton(side, "Activity", appkit.NewNSImageWithSystemSymbolNameAccessibilityDescription("clock.arrow.circlepath", ""), 46, appkit.NSViewMaxYMargin, p.showActivity)
-	navButton(side, "About", appkit.NewNSImageWithSystemSymbolNameAccessibilityDescription("info.circle", ""), 12, appkit.NSViewMaxYMargin, p.showAbout)
+	navButton(side, "Activity", "", appkit.NewNSImageWithSystemSymbolNameAccessibilityDescription("clock.arrow.circlepath", ""), 46, appkit.NSViewMaxYMargin, p.showActivity)
+	navButton(side, "About", "", appkit.NewNSImageWithSystemSymbolNameAccessibilityDescription("info.circle", ""), 12, appkit.NSViewMaxYMargin, p.showAbout)
 }
 
 // NSView's origin is at the bottom. Keep short queues pinned to the top
@@ -193,12 +197,14 @@ func (p *presenter) refreshQueue() {
 	defer doc.Release()
 	for i, r := range p.waiting {
 		y := height - corefoundation.CGFloat(i*54) - 29
-		navButton(doc, rowName(r.prompt), reviewIcon(r.prompt.Kind), y, appkit.NSViewMinYMargin, func() {
+		navButton(doc, rowName(r.prompt), r.prompt.QueueScope, reviewIcon(r.prompt.Kind), y, appkit.NSViewMinYMargin, func() {
 			if p.window == w && r.live() && slices.Contains(p.waiting, r) {
 				w.display(p.current, r)
 			}
 		})
-		s.times = append(s.times, caption(doc, "", rect(48, y-17, 162, 18)))
+		subtitle := caption(doc, "", rect(48, y-17, 162, 18))
+		subtitle.SetToolTip(r.prompt.QueueScope)
+		s.times = append(s.times, subtitle)
 	}
 	s.scroll.SetDocumentView(doc)
 	s.resize()
@@ -206,6 +212,12 @@ func (p *presenter) refreshQueue() {
 }
 
 func (r *review) remaining() string {
+	if scope := r.prompt.QueueScope; scope != "" {
+		if left := deadlineLabel(r); left != "" {
+			return left + " · " + scope
+		}
+		return scope
+	}
 	name := strings.TrimSuffix(strings.TrimSuffix(string(r.prompt.Kind), " approval"), " review")
 	if left := deadlineLabel(r); left != "" {
 		return name + " · " + left

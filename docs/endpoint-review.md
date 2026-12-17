@@ -22,6 +22,23 @@ The window shows the method and destination assembled from the upstream and path
 
 Endpoint requests are answered by the `network` approval backends (or `command_policies` backends when the profile declares them), so the same `approval.sock` wiring as network reviews is enough. No profile change beyond the `endpoint_policy` is needed.
 
+## Kubernetes and OpenShift
+
+The Kubernetes pack assigns each selected context a credential route such as `kube0` or `kube1`. Approver uses this view when the route and credential route match that same `kube` plus number convention and the HTTPS request has a recognized [Kubernetes resource path](https://kubernetes.io/docs/reference/using-api/api-concepts/). An unrelated service using the same path keeps the generic endpoint view.
+
+The queue shows the namespace and cluster alongside the remaining time. Hover over a row to see the full destination. The banner shows the HTTP method and cluster URL. The first rows show the namespace, resource, object name, subresource, API version and query parameters when present. The view uses the resource names in the URL, so it works with custom resources and OpenShift APIs without querying the cluster. **Request details** retains the original path and routing information.
+
+| Example request | Review |
+| --- | --- |
+| `POST /apis/batch/v1/namespaces/dev/jobs` | Create jobs |
+| `PATCH /apis/example.test/v1beta1/namespaces/dev/widgets/sample` | Patch widgets/sample |
+| `DELETE /api/v1/namespaces/dev/pods/build` | Delete pods/build |
+| `GET /api/v1/nodes/worker` | Read nodes/worker |
+
+**Allow once** approves the entire HTTP request. The webhook omits the request body, including a new object's name, patch contents or a requested replica count. A collection delete can affect multiple objects. When the path has no namespace, the view says so because a collection can span namespaces. Unrecognized requests keep the generic endpoint view. The active nono profile determines which requests reach Approver.
+
+To preview it offline, run `make test-ui-manual` and choose **Try Kubernetes request…** from the test app’s menu.
+
 ## Limits
 
 - The review shows the method and path, not the request body. Approving `POST /repos/o/r/pulls` authorizes whatever payload that request carries.

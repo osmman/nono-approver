@@ -140,7 +140,7 @@ func overview(prompt approval.Prompt) approval.Prompt {
 	if prompt.Target == "" || (prompt.Kind != approval.Network && prompt.Kind != approval.Endpoint) {
 		return prompt
 	}
-	var context, request []approval.Field
+	var summary, request []approval.Field
 	var credential string
 	for _, s := range prompt.Sections {
 		for _, f := range s.Fields {
@@ -181,14 +181,14 @@ func overview(prompt approval.Prompt) approval.Prompt {
 					f.Value = inside
 				}
 			}
-			if section.Title == "Request context" {
-				context = append(context, f)
+			if section.Title == "Kubernetes" || section.Title == "Request context" {
+				summary = append(summary, f)
 			} else {
 				request = append(request, f)
 			}
 		}
 	}
-	prompt.Sections = []approval.Section{{Fields: append(context, request...)}}
+	prompt.Sections = []approval.Section{{Fields: append(summary, request...)}}
 	return prompt
 }
 
